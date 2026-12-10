@@ -16,13 +16,19 @@ winrt_hiddenimports = collect_submodules('winrt') + [
 ]
 winrt_binaries = collect_dynamic_libs('winrt')
 
+# --- dbus-fast (MPRIS, metadata en Linux) ------------------------------------
+# Trae modulos compilados con Cython que se importan entre si de forma invisible
+# al analisis estatico. En Windows no esta instalado y collect_submodules
+# devuelve una lista vacia.
+dbus_fast_hiddenimports = collect_submodules('dbus_fast')
+
 # --- audioviz (imports perezosos) --------------------------------------------
 # sources/__init__.py y metadata/__init__.py cargan cada backend con imports por
 # string (__getattr__ / create_media_monitor), invisibles al analisis estatico.
 # Recolectamos todo el paquete para arrastrar loopback/fb2k/mic/winrt_monitor/etc.
 app_hiddenimports = collect_submodules('audioviz')
 
-hiddenimports = winrt_hiddenimports + app_hiddenimports + [
+hiddenimports = winrt_hiddenimports + dbus_fast_hiddenimports + app_hiddenimports + [
     '_portaudiowpatch',   # extension nativa que carga pyaudiowpatch (WASAPI/loopback)
 ]
 

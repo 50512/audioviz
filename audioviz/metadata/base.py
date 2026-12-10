@@ -4,7 +4,7 @@ Aca vive lo que no depende del SO: el contenedor de metadata (`MediaInfo`), el
 sentinel de "sin caratula" (`NO_ART`), el buzon thread-safe de un solo hueco
 (`_LatestBox`) y el contrato (`MediaMonitor`) que cada extractor de plataforma
 implementa. El visualizador solo conoce esto; de donde salen los datos (winrt en
-Windows, MPRIS en Linux el dia que exista) le es indiferente.
+Windows, MPRIS en Linux) le es indiferente.
 """
 
 from __future__ import annotations

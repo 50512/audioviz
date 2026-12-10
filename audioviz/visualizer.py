@@ -582,8 +582,8 @@ def main() -> None:
 
     # La metadata y la caratula las provee un unico monitor local, ajeno al motor
     # de audio: en Windows se suscribe a los eventos de la sesion multimedia de
-    # winrt (audioviz/metadata/); en otros SO todavia no hay backend y devuelve
-    # None. read()/read_thumbnail() nunca bloquean el frame ni afectan al resto
+    # winrt y en Linux a las senales MPRIS por D-Bus (audioviz/metadata/); en
+    # otros SO todavia no hay backend y devuelve None. read()/read_thumbnail() nunca bloquean el frame ni afectan al resto
     # del visualizador si no hay nada reproduciendo.
     media_monitor = create_media_monitor()
     if media_monitor:
