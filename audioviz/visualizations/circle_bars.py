@@ -18,6 +18,8 @@ import math
 import pygame
 
 from ..engine import VizFrame
+from ..theme import px
+from ..theme import scale as theme_scale
 from .base import (RenderContext, SliderSetting, StepperSetting, ToggleSetting,
                    Visualization)
 from .gradient import GRADIENT_LABELS, GRADIENT_MODES, build_gradient
@@ -25,8 +27,8 @@ from .gradient import GRADIENT_LABELS, GRADIENT_MODES, build_gradient
 DEFAULT_RADIUS_MULT = 1.0   # radio interior por defecto = radio del vinilo * esto
 DEFAULT_CENTER = 50.0       # posicion vertical del centro por defecto (% del alto; 50 = mitad)
 FILL = 0.7            # fraccion angular ocupada por la barra (resto: hueco)
-OUTER_PAD = 8         # px que dejamos libres hasta el borde de la ventana
-MIN_LEN = 2.0         # largo minimo de barra, para que el anillo nunca desaparezca
+OUTER_PAD = 8         # px logicos libres hasta el borde de la ventana (pasan por px())
+MIN_LEN = 2.0         # largo minimo de barra (px logicos), para que el anillo nunca desaparezca
 
 
 class CircleBarsVisualization(Visualization):
@@ -74,8 +76,9 @@ class CircleBarsVisualization(Visualization):
 
         cx, cy = ctx.center
         inner = ctx.disc_radius * ctx.circle_radius_mult
-        outer_limit = min(ctx.width, ctx.height) * 0.5 - OUTER_PAD
-        max_len = max(MIN_LEN, outer_limit - inner) * ctx.circle_max_height_frac
+        min_len = MIN_LEN * theme_scale()
+        outer_limit = min(ctx.width, ctx.height) * 0.5 - px(OUTER_PAD)
+        max_len = max(min_len, outer_limit - inner) * ctx.circle_max_height_frac
 
         # Con "caratula" activa, la paleta extraida (1..3 colores) manda: 1 =
         # solido, 2 = degradado, 3 = degradado con punto medio. Se interpola en
@@ -101,7 +104,7 @@ class CircleBarsVisualization(Visualization):
         for i in range(n):
             # float() nativo a proposito: pygame.draw.polygon rechaza escalares
             # numpy.float32 (los que trae el frame) como coordenadas.
-            length = max(MIN_LEN, float(mono[i]) * max_len)
+            length = max(min_len, float(mono[i]) * max_len)
             a = -math.pi / 2.0 + i * slot        # 0 arriba, avanza en sentido horario
             a0, a1 = a - half, a + half
             r_out = inner + length

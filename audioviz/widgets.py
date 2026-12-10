@@ -10,7 +10,8 @@ Cada control expone la misma interfaz minima que el panel espera:
     .handle(ev)        atiende un evento; devuelve True si lo consumio
     .draw(surf, font)  se dibuja dentro de su rect
 
-Son agnosticos de color/estilo salvo por las constantes de theme. Los controles
+Son agnosticos de color/estilo salvo por las constantes de theme. Toda medida
+cableada es logica y pasa por px() (escala de UI, ver theme). Los controles
 especificos de color (swatch, picker HSV) viven aparte, en color_picker.
 """
 
@@ -19,7 +20,7 @@ from __future__ import annotations
 import pygame
 
 from .theme import (BTN_BG, BTN_HOVER, BTN_TEXT, KNOB, LABEL, PANEL_BORDER,
-                    TOGGLE_KNOB, TOGGLE_OFF, TOGGLE_ON, TRACK, TRACK_FILL, VALUE)
+                    TOGGLE_KNOB, TOGGLE_OFF, TOGGLE_ON, TRACK, TRACK_FILL, VALUE, px)
 
 
 class Slider:
@@ -35,7 +36,7 @@ class Slider:
 
     def _track(self) -> pygame.Rect:
         # Reservamos ~58px a la derecha para el texto del valor.
-        return pygame.Rect(self.rect.x, self.rect.centery - 3, self.rect.w - 58, 6)
+        return pygame.Rect(self.rect.x, self.rect.centery - px(3), self.rect.w - px(58), px(6))
 
     def _value_from_x(self, x) -> float:
         tr = self._track()
@@ -46,7 +47,7 @@ class Slider:
 
     def handle(self, ev) -> bool:
         tr = self._track()
-        hot = tr.inflate(16, 20)   # zona clicable generosa (barra + pomo)
+        hot = tr.inflate(px(16), px(20))   # zona clicable generosa (barra + pomo)
         if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and hot.collidepoint(ev.pos):
             self._drag = True
             self.set(self._value_from_x(ev.pos[0]))
@@ -63,12 +64,12 @@ class Slider:
         tr = self._track()
         t = 0.0 if self.hi == self.lo else (self.get() - self.lo) / (self.hi - self.lo)
         t = max(0.0, min(1.0, t))
-        pygame.draw.rect(surf, TRACK, tr, border_radius=3)
-        pygame.draw.rect(surf, TRACK_FILL, (tr.x, tr.y, int(tr.w * t), tr.h), border_radius=3)
+        pygame.draw.rect(surf, TRACK, tr, border_radius=px(3))
+        pygame.draw.rect(surf, TRACK_FILL, (tr.x, tr.y, int(tr.w * t), tr.h), border_radius=px(3))
         kx = tr.x + int(tr.w * t)
-        pygame.draw.circle(surf, KNOB, (kx, tr.centery), 7)
+        pygame.draw.circle(surf, KNOB, (kx, tr.centery), px(7))
         txt = font.render(self.fmt(self.get()), True, VALUE)
-        surf.blit(txt, (tr.right + 10, self.rect.centery - txt.get_height() // 2))
+        surf.blit(txt, (tr.right + px(10), self.rect.centery - txt.get_height() // 2))
 
 
 class Stepper:
@@ -96,8 +97,9 @@ class Stepper:
 
     def _btns(self):
         r = self.rect
-        left = pygame.Rect(r.x, r.centery - 12, 24, 24)
-        right = pygame.Rect(r.right - 24, r.centery - 12, 24, 24)
+        b = px(24)
+        left = pygame.Rect(r.x, r.centery - b // 2, b, b)
+        right = pygame.Rect(r.right - b, r.centery - b // 2, b, b)
         return left, right
 
     def _index(self, values) -> int:
@@ -128,7 +130,7 @@ class Stepper:
         mouse = pygame.mouse.get_pos()
         for r, glyph in ((left, "<"), (right, ">")):
             pygame.draw.rect(surf, BTN_HOVER if r.collidepoint(mouse) else BTN_BG,
-                             r, border_radius=5)
+                             r, border_radius=px(5))
             g = font.render(glyph, True, BTN_TEXT)
             surf.blit(g, (r.centerx - g.get_width() // 2, r.centery - g.get_height() // 2))
         label = labels[self._index(values)] if values else ""
@@ -145,7 +147,8 @@ class Toggle:
         self.rect = pygame.Rect(0, 0, 0, 0)
 
     def _knob_rect(self) -> pygame.Rect:
-        return pygame.Rect(self.rect.x, self.rect.centery - 11, 44, 22)
+        h = px(22)
+        return pygame.Rect(self.rect.x, self.rect.centery - h // 2, 2 * h, h)
 
     def handle(self, ev) -> bool:
         if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and self._knob_rect().collidepoint(ev.pos):
@@ -156,9 +159,10 @@ class Toggle:
     def draw(self, surf, font):
         r = self._knob_rect()
         on = bool(self.get())
-        pygame.draw.rect(surf, TOGGLE_ON if on else TOGGLE_OFF, r, border_radius=11)
-        cx = r.right - 11 if on else r.x + 11
-        pygame.draw.circle(surf, TOGGLE_KNOB, (cx, r.centery), 8)
+        half = r.h // 2
+        pygame.draw.rect(surf, TOGGLE_ON if on else TOGGLE_OFF, r, border_radius=half)
+        cx = r.right - half if on else r.x + half
+        pygame.draw.circle(surf, TOGGLE_KNOB, (cx, r.centery), px(8))
 
 
 class TextInput:
@@ -199,13 +203,13 @@ class TextInput:
 
     def draw(self, surf, font):
         r = self.rect
-        pygame.draw.rect(surf, BTN_BG, r, border_radius=5)
+        pygame.draw.rect(surf, BTN_BG, r, border_radius=px(5))
         pygame.draw.rect(surf, TRACK_FILL if self.focused else PANEL_BORDER,
-                         r, width=2 if self.focused else 1, border_radius=5)
+                         r, width=px(2) if self.focused else px(1), border_radius=px(5))
         shown = self._buf if self.focused else (self.get() or "")
         color = VALUE if shown else LABEL
         surf.blit(font.render(shown or self.placeholder, True, color),
-                  (r.x + 8, r.centery - font.get_height() // 2))
+                  (r.x + px(8), r.centery - font.get_height() // 2))
         if self.focused:
-            cx = r.x + 8 + font.size(self._buf)[0] + 1
-            pygame.draw.line(surf, VALUE, (cx, r.centery - 8), (cx, r.centery + 8), 1)
+            cx = r.x + px(8) + font.size(self._buf)[0] + 1
+            pygame.draw.line(surf, VALUE, (cx, r.centery - px(8)), (cx, r.centery + px(8)), px(1))

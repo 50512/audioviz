@@ -26,14 +26,14 @@ from typing import Callable
 
 import pygame
 
-from . import config, i18n
+from . import config, i18n, theme
 from .analysis import NOTES, parse_note
 from .color_picker import ColorPicker, GradientPreview, Swatch
 from .i18n import t
 from .sources import is_available
 from .theme import (LABEL, LABEL_W, OVERLAY, PAD, PANEL_BG, PANEL_BORDER,
                     PANEL_W, ROW_H, TAB_ACCENT, TAB_ACTIVE_BG, TAB_H,
-                    TAB_INACTIVE_BG, TAB_TEXT_OFF, TAB_TEXT_ON, TITLE)
+                    TAB_INACTIVE_BG, TAB_TEXT_OFF, TAB_TEXT_ON, TITLE, font, px)
 from .visualizations.base import SliderSetting, StepperSetting, ToggleSetting
 from .visualizations.gradient import GRADIENT_LABELS, GRADIENT_MODES
 from .widgets import Slider, Stepper, TextInput, Toggle
@@ -68,12 +68,12 @@ class SettingsPanel:
         # cambiar por atajo de teclado, asi que su guardado no espera al cierre).
         self._on_source_change = on_source_change or (lambda: None)
         self.open = False
-        self.rect = pygame.Rect(0, 0, PANEL_W, 0)
-        self.font = pygame.font.SysFont("consolas", 14)
-        self.font_title = pygame.font.SysFont("consolas", 16, bold=True)
+        self.rect = pygame.Rect(0, 0, px(PANEL_W), 0)
+        # Las fuentes NO se guardan: se piden a theme.font() al dibujar, que las
+        # devuelve ya escaladas (y cacheadas) segun la escala de UI vigente.
         # Picker de color modal, compartido por los tres swatches (grave/agudo/
         # medio). Se abre al clic de un swatch y escribe su color en caliente.
-        self.picker = ColorPicker(self.font, self.font_title)
+        self.picker = ColorPicker()
 
         # Parametros que _build_tabs necesita para (re)armar las filas: lo hace en
         # __init__ y en cada cambio de idioma (las filas guardan el texto ya
@@ -185,6 +185,11 @@ class SettingsPanel:
             # Ventana siempre encima (always-on-top). Tambien con la tecla T.
             _Row(t("always_top"), Toggle(lambda: view.always_on_top,
                                            lambda v: setattr(view, "always_on_top", v))),
+            # Escala de la interfaz (panel, HUD, barra de now-playing) para
+            # pantallas HiDPI. "Auto" sigue al escritorio y muestra lo detectado.
+            # Se aplica en caliente: todo lo de la UI pide px()/font() al dibujar.
+            _Row(t("ui_scale"), Stepper(theme.get_scale_setting, theme.set_scale_setting,
+                                        theme.scale_steps, self._scale_labels)),
         ]
 
         # --- pestana CARATULA: como se muestra la caratula y de que color tine ---
@@ -262,6 +267,12 @@ class SettingsPanel:
             if rows:
                 self.tabs.append((t(viz.label), rows))
 
+    @staticmethod
+    def _scale_labels() -> list[str]:
+        # Mismo orden que theme.scale_steps() (Auto intercalado segun lo detectado).
+        auto = f"{t('ui_scale_auto')} ({round(theme.auto_scale() * 100)}%)"
+        return [auto if v == 0.0 else f"{round(v * 100)}%" for v in theme.scale_steps()]
+
     def _row_from_spec(self, spec) -> "_Row":
         """Traduce un spec de ajuste (declarado por la visualizacion) al widget
         correspondiente, cableado por getattr/setattr al atributo del ViewState.
@@ -330,33 +341,38 @@ class SettingsPanel:
         return self._focused_input() is not None
 
     def _layout(self, size) -> None:
-        rows = self._visible_rows()
-        title_h = 30
-        h = PAD + title_h + TAB_H + len(rows) * ROW_H + PAD
+        # Medidas logicas de theme -> pixeles reales (escala de UI).
         w, sh = size
-        self.rect = pygame.Rect((w - PANEL_W) // 2, (sh - h) // 2, PANEL_W, h)
+        pad, row_h, tab_h = px(PAD), px(ROW_H), px(TAB_H)
+        # Con escala alta y ventana chica el panel no debe salirse: se angosta
+        # hasta el ancho de la ventana (las pestanas se reparten lo que haya).
+        panel_w = max(1, min(px(PANEL_W), w - 2 * px(8)))
+        rows = self._visible_rows()
+        title_h = px(30)
+        h = pad + title_h + tab_h + len(rows) * row_h + pad
+        self.rect = pygame.Rect((w - panel_w) // 2, (sh - h) // 2, panel_w, h)
 
         # Barra de pestanas: reparte el ancho util en partes iguales.
-        tabs_y = self.rect.y + PAD + title_h
-        avail = PANEL_W - 2 * PAD
+        tabs_y = self.rect.y + pad + title_h
+        avail = panel_w - 2 * pad
         tw = avail / len(self.tabs)
         self._tab_rects = [
-            pygame.Rect(int(self.rect.x + PAD + i * tw), tabs_y, int(tw) - 3, TAB_H - 6)
+            pygame.Rect(int(self.rect.x + pad + i * tw), tabs_y, int(tw) - px(3), tab_h - px(6))
             for i in range(len(self.tabs))
         ]
 
-        y = tabs_y + TAB_H
-        cx = self.rect.x + PAD + LABEL_W
-        cw = self.rect.right - PAD - cx
+        y = tabs_y + tab_h
+        cx = self.rect.x + pad + px(LABEL_W)
+        cw = self.rect.right - pad - cx
         for r in rows:
             # Fila sin etiqueta (label None): el control ocupa todo el ancho util
             # (p.ej. la barra de preview del degradado). Si no, va en la columna
             # de la derecha, dejando LABEL_W para la etiqueta.
             if r.label is None:
-                r.control.rect = pygame.Rect(self.rect.x + PAD, y, PANEL_W - 2 * PAD, ROW_H)
+                r.control.rect = pygame.Rect(self.rect.x + pad, y, panel_w - 2 * pad, row_h)
             else:
-                r.control.rect = pygame.Rect(cx, y, cw, ROW_H)
-            y += ROW_H
+                r.control.rect = pygame.Rect(cx, y, cw, row_h)
+            y += row_h
 
     def handle(self, ev, size) -> bool:
         """Devuelve True si consumio el evento (para que el visualizador no lo
@@ -415,13 +431,14 @@ class SettingsPanel:
         overlay.fill(OVERLAY)
         surf.blit(overlay, (0, 0))
 
-        pygame.draw.rect(surf, PANEL_BG, self.rect, border_radius=10)
-        pygame.draw.rect(surf, PANEL_BORDER, self.rect, width=2, border_radius=10)
+        f, f_title, pad = font(14), font(16, bold=True), px(PAD)
+        pygame.draw.rect(surf, PANEL_BG, self.rect, border_radius=px(10))
+        pygame.draw.rect(surf, PANEL_BORDER, self.rect, width=px(2), border_radius=px(10))
 
-        title = self.font_title.render(t("settings_title"), True, TITLE)
-        surf.blit(title, (self.rect.x + PAD, self.rect.y + PAD))
-        hint = self.font.render(t("close_hint"), True, LABEL)
-        surf.blit(hint, (self.rect.right - PAD - hint.get_width(), self.rect.y + PAD + 2))
+        title = f_title.render(t("settings_title"), True, TITLE)
+        surf.blit(title, (self.rect.x + pad, self.rect.y + pad))
+        hint = f.render(t("close_hint"), True, LABEL)
+        surf.blit(hint, (self.rect.right - pad - hint.get_width(), self.rect.y + pad + px(2)))
 
         # Pestanas: la activa mas clara y con un subrayado de acento.
         mouse = pygame.mouse.get_pos()
@@ -429,19 +446,19 @@ class SettingsPanel:
             tr = self._tab_rects[i]
             active = i == self.active_tab
             bg = TAB_ACTIVE_BG if (active or tr.collidepoint(mouse)) else TAB_INACTIVE_BG
-            pygame.draw.rect(surf, bg, tr, border_radius=6)
+            pygame.draw.rect(surf, bg, tr, border_radius=px(6))
             if active:
-                pygame.draw.line(surf, TAB_ACCENT, (tr.x + 6, tr.bottom - 1),
-                                 (tr.right - 6, tr.bottom - 1), 2)
-            ts = self.font.render(label, True, TAB_TEXT_ON if active else TAB_TEXT_OFF)
+                pygame.draw.line(surf, TAB_ACCENT, (tr.x + px(6), tr.bottom - px(1)),
+                                 (tr.right - px(6), tr.bottom - px(1)), px(2))
+            ts = f.render(label, True, TAB_TEXT_ON if active else TAB_TEXT_OFF)
             surf.blit(ts, (tr.centerx - ts.get_width() // 2, tr.centery - ts.get_height() // 2))
 
         for r in self._visible_rows():
             cr = r.control.rect
             if r.label is not None:
-                lbl = self.font.render(r.label, True, LABEL)
-                surf.blit(lbl, (self.rect.x + PAD, cr.centery - lbl.get_height() // 2))
-            r.control.draw(surf, self.font)
+                lbl = f.render(r.label, True, LABEL)
+                surf.blit(lbl, (self.rect.x + pad, cr.centery - lbl.get_height() // 2))
+            r.control.draw(surf, f)
 
         if self.picker.open:
             self.picker.draw(surf)   # modal sobre el panel

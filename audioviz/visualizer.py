@@ -39,12 +39,13 @@ import numpy as np
 import pygame
 import pygame.freetype
 
-from . import config, i18n
+from . import config, i18n, theme
 from .engine import Engine
 from .i18n import t
 from .metadata import NO_ART, create_media_monitor
 from .sources import is_available
 from .settings_panel import SettingsPanel
+from .theme import px
 from .visualizations import RenderContext, build_visualizations
 from .visualizations.bars import (BARS_GRADIENT_MODES, BARS_SCOPES,
                                   DEFAULT_BARS_GRADIENT, DEFAULT_BARS_SCOPE)
@@ -64,7 +65,12 @@ SOURCE_FLASH_SECS = 3.0
 META_BG = (24, 24, 30)
 META_TEXT = (225, 225, 232)
 META_TEXT_PAUSED = (140, 140, 150)
+# Medidas en px LOGICOS (96 dpi): pasan por px() al usarse (escala de UI, theme).
 META_BAR_H = 28
+META_FONT_SIZE = 15
+HUD_FONT_SIZE = 14
+HUD_LINE_H = 18
+HUD_MARGIN = 16
 # La barra de now-playing puede traer cualquier idioma. Consolas (primaria)
 # mantiene el look monoespaciado del ASCII; las de reserva cubren japones
 # (kana + kanji + Han, asi que tambien chino), coreano (hangul) y emojis.
@@ -72,7 +78,21 @@ META_BAR_H = 28
 # pygame.freetype. El emoji va al final: freetype no pinta las capas de color
 # (COLR/CPAL) de Segoe UI Emoji, pero si su contorno monocromo, asi que los
 # titulos con emoji salen como glifos y no como cajas o '?'.
-META_FONT_CHAIN = ["consolas", "yugothicui", "malgungothic", "segoeuiemoji"]
+# La cadena mezcla nombres de Windows y de Linux: FallbackFont descarta las que
+# no esten instaladas, asi cada SO usa las suyas. En Linux: Noto Sans CJK (kana,
+# kanji y hangul en un solo archivo) y alternativas comunes; para emoji solo
+# sirven fuentes con contorno (Noto Emoji monocromo, Symbola): las de color en
+# bitmap (Noto Color Emoji, Twemoji) freetype no las dibuja.
+META_FONT_CHAIN = [
+    "consolas",
+    # Windows
+    "yugothicui", "malgungothic",
+    # Linux
+    "notosanscjkjp", "notosanscjk", "sourcehansans", "wenquanyizenhei",
+    "wenquanyimicrohei", "droidsansfallback", "nanumgothic",
+    # emoji / simbolos (contorno monocromo)
+    "segoeuiemoji", "notoemoji", "symbola", "notosanssymbols2",
+]
 # --- caratula (label sobre el vinilo) ---
 THUMB_BACKDROP = (34, 36, 48, 235)   # relleno del marco: mas notorio que el fondo (14,14,18)
 THUMB_BORDER = (96, 108, 142)        # trazo del borde: acento frio, claro pero oscuro
@@ -216,8 +236,20 @@ class FallbackFont:
     def __init__(self, names, size, bold=False) -> None:
         self.fonts = []
         for name in names:
-            f = pygame.freetype.SysFont(name, size, bold=bold)
+            # SysFont con un nombre inexistente NO falla: devuelve la fuente por
+            # defecto de pygame (sin CJK), que taparia a las de mas abajo en la
+            # cadena. Por eso solo se cargan las que realmente estan instaladas.
+            if pygame.font.match_font(name) is None:
+                continue
+            try:
+                f = pygame.freetype.SysFont(name, size, bold=bold)
+            except Exception:
+                continue   # p.ej. fuente bitmap: no admite negrita sintetica
             f.origin = True   # render_to posiciona por baseline -> alinea fuentes distintas
+            self.fonts.append(f)
+        if not self.fonts:   # nada instalado de la cadena: la de pygame, mejor que nada
+            f = pygame.freetype.Font(None, size)
+            f.origin = True
             self.fonts.append(f)
         self._cache_key = None
         self._cache_surf = None
@@ -266,7 +298,8 @@ def draw_metadata_bar(surf, font, w, info) -> None:
     Muestra TODO lo que extrae el monitor (titulo, artista, album y estado de
     reproduccion) para verificar que llega completo; puede desbordar la ventana,
     no importa: es una barra de diagnostico, no la version final."""
-    pygame.draw.rect(surf, META_BG, (0, 0, w, META_BAR_H))
+    bar_h = px(META_BAR_H)
+    pygame.draw.rect(surf, META_BG, (0, 0, w, bar_h))
     # Cada campo se incluye solo si existe; ninguno es obligatorio.
     parts = [p for p in (info.title, info.artist, info.album_title) if p]
     if info.playback_status:
@@ -276,8 +309,8 @@ def draw_metadata_bar(surf, font, w, info) -> None:
     label = "  -  ".join(parts)
     color = META_TEXT if info.is_playing else META_TEXT_PAUSED
     text = font.render(label, color)
-    x = max(8, (w - text.get_width()) // 2)
-    y = (META_BAR_H - text.get_height()) // 2
+    x = max(px(8), (w - text.get_width()) // 2)
+    y = (bar_h - text.get_height()) // 2
     surf.blit(text, (x, y))
 
 
@@ -286,7 +319,7 @@ def thumb_box(w, h, scale: float = 1.0) -> int:
     THUMB_MIN/MAX_PX y luego se multiplica por `scale` (permite reducirlo por
     debajo del minimo natural a voluntad). Como el vinilo y el radio del circulo
     se derivan de este lado, escalarlo aca los reduce a todos en cascada."""
-    natural = max(THUMB_MIN_PX, min(int(min(w, h) * THUMB_FRACTION), THUMB_MAX_PX))
+    natural = max(px(THUMB_MIN_PX), min(int(min(w, h) * THUMB_FRACTION), px(THUMB_MAX_PX)))
     return max(1, int(natural * scale))
 
 
@@ -321,14 +354,14 @@ def build_art_panel(art_surf, box) -> pygame.Surface:
     art = pygame.transform.smoothscale(art_surf, (aw, ah))
     art = round_corners(art, max(1, int(min(aw, ah) * THUMB_RADIUS_FRAC)))
 
-    m = THUMB_MARGIN
+    m = px(THUMB_MARGIN)
     pw, ph = aw + 2 * m, ah + 2 * m
     pr = max(1, int(min(pw, ph) * THUMB_RADIUS_FRAC))
     ss = 4
     big = pygame.Surface((pw * ss, ph * ss), pygame.SRCALPHA)
     pygame.draw.rect(big, THUMB_BACKDROP, big.get_rect(), border_radius=pr * ss)
     pygame.draw.rect(big, THUMB_BORDER, big.get_rect(),
-                     width=THUMB_BORDER_W * ss, border_radius=pr * ss)
+                     width=px(THUMB_BORDER_W) * ss, border_radius=pr * ss)
     panel = pygame.transform.smoothscale(big, (pw, ph))
 
     panel.blit(art, (m, m))
@@ -552,12 +585,26 @@ def main() -> None:
 
     pygame.init()
     pygame.freetype.init()
-    screen = pygame.display.set_mode((1000, 560), pygame.RESIZABLE)
+    # Escala de UI (HiDPI): se detecta con el video ya inicializado y antes de
+    # crear la ventana, para que su tamano inicial tambien escale. Acotado al
+    # escritorio por si la escala es grande y la pantalla chica.
+    theme.init_scale(eff["ui_scale"])
+    desk_w, desk_h = pygame.display.get_desktop_sizes()[0]
+    win_size = (min(px(1000), int(desk_w * 0.9)), min(px(560), int(desk_h * 0.9)))
+    screen = pygame.display.set_mode(win_size, pygame.RESIZABLE)
     win = _display_window()   # handle para togglear borde / mover / redimensionar
     pygame.display.set_caption("audioviz")
     clock = pygame.time.Clock()
-    font = pygame.font.SysFont("consolas", 14)   # HUD: solo ASCII
-    font_meta = FallbackFont(META_FONT_CHAIN, 15, bold=True)   # now-playing: cualquier idioma
+    # Fuentes: el HUD (solo ASCII) se pide cada cuadro a theme.font(), que la
+    # cachea por tamano; la del now-playing (cualquier idioma) se rehace solo si
+    # cambia la escala de UI (ver meta_font()).
+    meta_font_cache: list = [None, None]   # [tamano en px, FallbackFont]
+
+    def meta_font() -> FallbackFont:
+        size = px(META_FONT_SIZE)
+        if meta_font_cache[0] != size:
+            meta_font_cache[:] = [size, FallbackFont(META_FONT_CHAIN, size, bold=True)]
+        return meta_font_cache[1]
 
     engine = Engine(source=eff["source"], fps=args.fps, attack_ms=eff["attack_ms"],
                     decay_ms=eff["decay_ms"], n_bands=eff["n_bands"],
@@ -658,7 +705,7 @@ def main() -> None:
     thumb_raw = None
     thumb_surface: pygame.Surface | None = None
     art_panel: pygame.Surface | None = None       # caratula + marco ya compuestos
-    art_panel_for: int | None = None              # box para el que se compuso el panel cacheado
+    art_panel_for: tuple | None = None            # (box, escala) para los que se compuso el panel
     vinyl_base: pygame.Surface | None = None       # disco sin rotar, cacheado por diametro
     vinyl_diam: int | None = None
     vinyl_angle = 0.0                              # se acumula solo mientras hay play
@@ -917,7 +964,7 @@ def main() -> None:
         # encima del circulo/vinilo y no la tape ninguna visualizacion. Aca solo
         # reservamos su alto para que el resto (HUD, ctx) sepa cuanto ocupa arriba.
         media_info = now_playing if view.show_metadata else None
-        header_h = META_BAR_H if media_info is not None else 0
+        header_h = px(META_BAR_H) if media_info is not None else 0
 
         if frame is not None:
             # Geometria del vinilo central: la comparte el ctx para que las
@@ -995,20 +1042,22 @@ def main() -> None:
             # se rehace si la imagen cambio (invalidado arriba) o si cambio el
             # tamano de la ventana (box distinto).
             if show_art and thumb_surface is not None:
-                if art_panel is None or art_panel_for != box:
+                # La clave incluye la escala de UI: el marco (px) cambia con ella.
+                if art_panel is None or art_panel_for != (box, theme.scale()):
                     art_panel = build_art_panel(thumb_surface, box)
-                    art_panel_for = box
+                    art_panel_for = (box, theme.scale())
                 screen.blit(art_panel, art_panel.get_rect(center=center))
 
         # Barra de now-playing: se pinta ahora, encima del circulo y el vinilo, para
         # que ninguna visualizacion la tape (su alto ya se reservo arriba en header_h).
         if media_info is not None:
-            draw_metadata_bar(screen, font_meta, w, media_info)
+            draw_metadata_bar(screen, meta_font(), w, media_info)
 
         # HUD de datos (esquina sup. izq.) y linea de ayuda con atajos. Ambos son
         # desactivables desde el panel (tabs "visual" y "datos"). Un cursor
         # vertical apila lo que este activo, asi la ayuda sube si el HUD esta oculto.
-        hud_y = header_h + 16
+        font = theme.font(HUD_FONT_SIZE)
+        hud_y = header_h + px(HUD_MARGIN)
         if view.show_hud:
             # El nombre de la fuente se dibuja aparte (puede parpadear en rojo
             # durante el aviso de fallback, ~3 veces por segundo) y el resto arranca
@@ -1017,7 +1066,7 @@ def main() -> None:
             src_color = TEXT
             if now_s < source_flash_until and int(now_s * 6) % 2 == 0:
                 src_color = SOURCE_FLASH_COLOR
-            x = 16
+            x = px(HUD_MARGIN)
             if view.hud_source:
                 name_surf = font.render(engine.source_name, True, src_color)
                 screen.blit(name_surf, (x, hud_y))
@@ -1039,15 +1088,18 @@ def main() -> None:
                 rest = f"  |  {t('hud_waiting')}"
             if rest:
                 screen.blit(font.render(rest, True, TEXT), (x, hud_y))
-            hud_y += 18
+            hud_y += px(HUD_LINE_H)
         if view.show_keybinds:
             # Teclas de fuente en el hint: solo las mapeadas en este SO (keymap) y,
             # de esas, fb2k solo si esta habilitada (su tecla queda inerte si no).
-            # En Windows con fb2k: 1/2/3/4; sin ella: 1/3/4. En Linux: 4.
+            # En Windows con fb2k: 1/2/3/4; sin ella: 1/3/4. En Linux: 1/4.
+            # Se compara la FUENTE mapeada, no solo la tecla: loopback y pipewire
+            # comparten la 1 y si no saldria dos veces ("1/1/4").
             src_keys = "/".join(lbl for key, lbl, name in SOURCE_KEYS
-                                if key in keymap and (name != "fb2k" or engine.fb2k_enabled))
+                                if keymap.get(key) == name
+                                and (name != "fb2k" or engine.fb2k_enabled))
             screen.blit(font.render(f"{src_keys} {t('kb_source')}   Q/A attack   W/S decay   M metadata   C {t('kb_view')}   T on-top   F11 {t('kb_fullscreen')}   TAB config   ESC {t('kb_exit')}",
-                                    True, GRID), (16, hud_y))
+                                    True, GRID), (px(HUD_MARGIN), hud_y))
         panel.draw(screen)   # modal encima de todo, si esta abierto
         pygame.display.flip()
 

@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import os
 
-from . import i18n
+from . import i18n, theme
 from .sources import SOURCE_PLATFORMS
 from .sources import available_sources as platform_sources
 from .visualizations.bars import (DEFAULT_BARS_COVER_2, DEFAULT_BARS_GRADIENT,
@@ -113,6 +113,9 @@ DEFAULTS: dict = {
     "circle_use_custom": False,
     # Idioma de la interfaz (panel, HUD, linea de atajos): "es" | "en".
     "language": "es",
+    # Escala de la interfaz (panel, HUD, now-playing) para pantallas HiDPI.
+    # 0 = automatico (la que pide el escritorio); si no, uno de theme.SCALE_CHOICES.
+    "ui_scale": 0.0,
     "show_metadata": True,
     # HUD de datos (esquina sup. izq.): interruptor maestro + que valores muestra.
     # La linea de atajos de teclado se controla aparte (show_keybinds).
@@ -207,6 +210,8 @@ def sanitize(eff: dict) -> None:
         eff["colors_gradient_mode"] = DEFAULTS["colors_gradient_mode"]
     if eff.get("language") not in i18n.LANGUAGES:
         eff["language"] = DEFAULTS["language"]
+    if eff.get("ui_scale") not in theme.SCALE_CHOICES:
+        eff["ui_scale"] = DEFAULTS["ui_scale"]
     # Estar en fb2k implica tenerla habilitada: no se puede haber seleccionado sin
     # habilitarla antes, asi que un archivo con source=fb2k la reactiva sola (y
     # esto mismo hace que --source fb2k la habilite de forma implicita).
@@ -264,5 +269,7 @@ def snapshot(view, engine) -> dict:
         "palette_default_fallback": view.palette_default_fallback,
         # El idioma es estado global del proceso (i18n), no vive en la vista.
         "language": i18n.get_language(),
+        # La escala de UI tambien es global del proceso (theme).
+        "ui_scale": theme.get_scale_setting(),
         "enabled_viz": dict(view.enabled_viz),
     }

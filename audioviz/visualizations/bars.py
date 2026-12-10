@@ -17,6 +17,7 @@ from __future__ import annotations
 import pygame
 
 from ..engine import VizFrame
+from ..theme import px
 from .base import (RenderContext, SliderSetting, StepperSetting, ToggleSetting,
                    Visualization)
 from .gradient import GRADIENT_LABELS, GRADIENT_MODES, build_gradient
@@ -106,7 +107,8 @@ class BarsVisualization(Visualization):
         ch = frame.channels
         n = heights.shape[1]
         w, h = ctx.width, ctx.height
-        pad, top, gap = 16, 56 + ctx.header_h, 12
+        # Margenes en px logicos (escala de UI); top deja lugar al HUD de 2 lineas.
+        pad, top, gap = px(16), px(56) + ctx.header_h, px(12)
         max_plot_h = h * ctx.max_height_frac
 
         # Fuente de color: caratula (la paleta manda: 1 color = solido, 2/3 =

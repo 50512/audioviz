@@ -54,6 +54,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "monitor": "Monitor",
         "borderless": "Sin bordes",
         "always_top": "Siempre encima",
+        "ui_scale": "Escala interfaz",
+        "ui_scale_auto": "Auto",
         # --- filas: caratula ---
         "view_mode": "Vista",
         "disc_size": "Tamaño disco",
@@ -141,6 +143,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "monitor": "Monitor",
         "borderless": "Borderless",
         "always_top": "Always on top",
+        "ui_scale": "UI scale",
+        "ui_scale_auto": "Auto",
         # --- filas: caratula ---
         "view_mode": "View",
         "disc_size": "Disc size",
