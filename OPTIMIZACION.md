@@ -171,6 +171,9 @@ análisis se solapan. Ganancia moderada; vale más en CPUs con muchos núcleos l
 ## Nivel 4: reestructuración, dibujo en GPU (semana+)
 
 ### 4.1 Migrar a `pygame._sdl2.video` (Renderer + Texture)
+**Aplicado (2026-12-13):** 44,5 % → 13,7 % de un núcleo con ventana real. Ver
+`PROGRESS.md` y `bench/RESULTADOS.md`.
+
 pygame-ce trae el renderer acelerado de SDL2. Con él:
 - El vinilo es una `Texture` y se rota en la GPU **gratis**
   (`texture.draw(dstrect=..., angle=vinyl_angle)`), sin cachés.

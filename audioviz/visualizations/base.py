@@ -1,7 +1,8 @@
 """Contrato de una visualizacion del espectro.
 
 Una visualizacion recibe un VizFrame ya analizado (alturas 0..1 por banda y
-canal) y lo dibuja sobre la superficie de pygame. No sabe NADA de sockets, FFT
+canal) y lo dibuja con el Renderer de SDL (pygame._sdl2.video: rectangulos,
+lineas y cuadrilateros que rellena la GPU). No sabe NADA de sockets, FFT
 ni del panel de configuracion: solo pinta. El visualizador mantiene una lista de
 ellas y dibuja las que esten activas, en orden, una encima de otra.
 
@@ -34,7 +35,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Sequence
 
-import pygame
+from pygame._sdl2.video import Renderer
 
 from ..engine import VizFrame
 
@@ -105,7 +106,11 @@ class Visualization:
     label: str = ""
     default_on: bool = False
 
-    def draw(self, surf: pygame.Surface, frame: VizFrame, ctx: RenderContext) -> None:
+    def draw(self, r: Renderer, frame: VizFrame, ctx: RenderContext) -> None:
+        """Dibuja el frame con el Renderer r (fijar r.draw_color antes de cada
+        fill_rect/fill_quad/draw_line). Lo que no se pueda dibujar con primitivas
+        del Renderer, pasarlo a Texture y cachearla: subir texturas en cada
+        cuadro cuesta."""
         raise NotImplementedError
 
     def settings(self) -> list:

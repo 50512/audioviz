@@ -8,6 +8,10 @@ lo que este sonando en el escritorio). Mide el CPU del proceso hijo
 
 Ademas cronometra `analysis.spectra` aislado (microbenchmark del analisis).
 
+Con --display abre una ventana real (driver de video por defecto del
+escritorio): es la medicion que vale para comparar el dibujo por CPU con el
+dibujo por GPU (4.1).
+
 Limitacion: con el driver dummy no hay composicion ni envio real a pantalla;
 mide el trabajo de dibujo por software y el analisis, que es lo que se optimiza.
 Los numeros absolutos no son los de la laptop con ventana real: sirven para
@@ -35,11 +39,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def run_viz(tree: Path, seconds: float, fps: float, viz: str) -> float:
+def run_viz(tree: Path, seconds: float, fps: float, viz: str, display: bool) -> float:
     env = dict(os.environ,
-               SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy",
+               SDL_AUDIODRIVER="dummy",
                DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent",
                PYGAME_HIDE_SUPPORT_PROMPT="1")
+    if not display:
+        env["SDL_VIDEODRIVER"] = "dummy"
     cmd = [sys.executable, str(tree / "run_visualizer.py"),
            "--source", "tone", "--seconds", str(seconds), "--fps", str(fps)]
     tmp = None
@@ -91,12 +97,16 @@ def main() -> None:
     ap.add_argument("--seconds", type=float, default=20.0)
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--fps", type=float, default=60.0)
+    ap.add_argument("--display", action="store_true",
+                    help="ventana real en el escritorio en vez de headless (necesario "
+                         "para medir el dibujo por GPU: en headless SDL usa su renderer "
+                         "por software)")
     ap.add_argument("--viz", default="default",
                     help="default (sin config: solo barras) o lista de visualizaciones "
                          "activas, p. ej. circle o bars,circle")
     args = ap.parse_args()
 
-    cpus = [run_viz(args.tree, args.seconds, args.fps, args.viz) for _ in range(args.reps)]
+    cpus = [run_viz(args.tree, args.seconds, args.fps, args.viz, args.display) for _ in range(args.reps)]
     spec = bench_spectra(args.tree)
     print(f"cpu_pct_runs={' '.join(f'{c:.1f}' for c in cpus)}")
     print(f"cpu_pct_median={statistics.median(cpus):.1f}")

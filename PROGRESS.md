@@ -33,6 +33,43 @@ cambios que esa tabla marca como aplicables (más el propio 4.1).
 - Verificado: el espectro es idéntico bit a bit al de antes.
 - Medido: `spectra` 240 → 186 µs (−22 %); CPU total 22,8 % → 22,3 %.
 
+### 4.1 Dibujo por GPU con `pygame._sdl2.video` (Renderer + Texture)
+- `visualizer.py`:
+  - La ventana es un `pygame.Window` con un `Renderer` (vsync apagado: el ritmo
+    lo sigue marcando `clock.tick`). No hay display surface ni `set_mode`.
+  - Pantalla completa (F11) y vuelta a ventana: misma ventana, cambiando
+    `borderless`, `resizable`, `size` y `position` (antes se recreaba con
+    `set_mode`). El modo sin bordes ya usaba `pygame.Window` y no cambió.
+  - Vinilo: textura cacheada por diámetro, rotada por la GPU
+    (`texture.draw(angle=-ángulo)`, el signo conserva el sentido de giro) con
+    filtro lineal (`SDL_RENDER_SCALE_QUALITY=1`). Se fue el `rotozoom` por cuadro.
+  - Carátula + marco: textura, rehecha solo si cambia la imagen o el tamaño.
+  - HUD, atajos y now-playing: `TextureCache` sube la textura solo cuando cambia
+    la Surface del texto (que ya venía cacheada por la 2.2 / `FallbackFont`).
+  - Panel de configuración: sin cambios en `settings_panel.py`, `widgets.py` ni
+    `color_picker.py`; dibuja en una Surface transparente que se sube como
+    textura en cada cuadro **solo mientras está abierto**.
+  - `to_rgba()` reemplaza a `convert_alpha()` (sin `set_mode` no hay formato de
+    destino): carátula decodificada y esquinas redondeadas.
+- `visualizations/base.py`: `draw(r, frame, ctx)` recibe el `Renderer`.
+- `visualizations/bars.py`: cada barra es un `fill_rect`; con color sólido el
+  `draw_color` se fija una vez por canal. Alturas vía `tolist()`.
+- `visualizations/circle_bars.py`: cada cuña es un `fill_quad` con los mismos 4
+  puntos. Sin precálculo con numpy (ver 3.2 descartado): el perfil no lo pide.
+- Verificado:
+  - Capturas antes/después (headless, mismo cuadro): barras, círculo, vinilo
+    (mismo ángulo: sentido de giro correcto), HUD, barra de metadata con CJK,
+    carátula con su paleta en el círculo y panel abierto: iguales. Única
+    diferencia visible: las cuñas de largo mínimo del círculo se ven un poco más
+    finas (`fill_quad` rasteriza los bordes distinto que `draw.polygon`).
+  - Ventana real: F11 → pantalla completa 2880×1800 → F11 → vuelve a 1750×980,
+    sin excepciones. Misma tasa de cuadros que antes (~62 fps).
+  - No probado a mano: arrastre de la ventana sin bordes, cambio de monitor en
+    pantalla completa (solo hay un monitor) y Windows.
+- Medido con ventana real: **44,5 % → 13,7 %** (barras) y **46,5 % → 14,7 %**
+  (barras + círculo), −69 %. Sin GPU (headless): igual o apenas peor.
+- `bench/bench.py --display`: mide con ventana real (necesario para el 4.1).
+
 ## Mediciones
 
 Registro completo y metodología en `bench/RESULTADOS.md`; se mide con
@@ -51,13 +88,20 @@ Círculo (3.2), ver `bench/RESULTADOS.md`:
 | Antes de 3.2 | 395.8 | 21.7 | 22.9 |
 | + 3.2 (probado y revertido) | 357.6 | 21.6 | 22.9 |
 
+4.1, con ventana real (`bench.py --display`; los valores de arriba son headless y
+no son comparables con estos):
+
+| Estado | CPU barras (%) | CPU barras + círculo (%) |
+|---|---|---|
+| Antes de 4.1 | 44.5 | 46.5 |
+| + 4.1 | **13.7** | **14.7** |
+
 ## Pendientes
 
 En el orden sugerido por `OPTIMIZACION.md`:
 
 | # | Cambio | Cuándo | Notas |
 |---|---|---|---|
-| 4.1 | Migrar a `pygame._sdl2.video` (Renderer + Texture) | — | Incluye lo útil de 3.1 (geometría de barras con numpy) y el vinilo como textura rotada |
 | 2.5 | Bajar fps en pausa | Después del 4.1 | Esperar a que las barras caigan al piso antes de bajar el ritmo |
 
 ## Descartados por decisión
@@ -91,4 +135,6 @@ La tabla los marcaba como aplicables, pero se decidió no hacerlos (2026-12-13):
     `bench/circle_micro.py`) para comparar el círculo en el 4.1.
 
 Descartados según la tabla (no se hacen): 2.1, 3.1 como paso aparte, 3.3, 3.4,
-3.5 (salvo que el perfil post-4.1 diga lo contrario).
+3.5 (salvo que el perfil post-4.1 diga lo contrario: hoy el análisis es lo
+que más pesa en Python, pero son ~5 % de un núcleo en total; ver
+`bench/RESULTADOS.md`).

@@ -33,11 +33,13 @@ import glob
 import io
 import math
 import os
-import warnings
 
 import numpy as np
 import pygame
 import pygame.freetype
+# Dibujo acelerado por GPU (SDL_Renderer). pygame-ce lo marca experimental, por
+# eso la version queda fijada en requirements.txt.
+from pygame._sdl2.video import Renderer, Texture
 
 from . import config, i18n, theme
 from .engine import Engine
@@ -204,17 +206,6 @@ def _global_mouse() -> tuple[int, int] | None:
         return None
 
 
-def _display_window():
-    """pygame.Window de la ventana creada por el modulo display. Nos deja togglear
-    el borde, mover y redimensionar SIN recrear la superficie (el mismo 'screen'
-    sigue valido; cambiar win.size redimensiona la superficie del display in situ).
-    Silencia el DeprecationWarning de mezclar Window con render por display module:
-    es justo el uso soportado por from_display_module."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        return pygame.Window.from_display_module()
-
-
 def display_bounds(idx: int) -> tuple[int, int, int, int]:
     """(x, y, w, h) del monitor idx (acotado a los disponibles). Si SDL no
     coopera, cae al monitor primario en (0,0)."""
@@ -292,6 +283,46 @@ class FallbackFont:
         return surf
 
 
+def to_rgba(surf: pygame.Surface) -> pygame.Surface:
+    """Copia de surf en 32 bits con alfa por pixel. Reemplaza a convert_alpha(),
+    que sin pygame.display.set_mode (aca la ventana es un pygame.Window con
+    Renderer) no tiene formato de destino y falla. Una imagen sin alfa queda
+    opaca: se pinta sobre negro opaco y el blit solo copia el RGB. Una con alfa
+    se copia tal cual (pygame no mezcla sobre un destino de alfa 0: copia)."""
+    out = pygame.Surface(surf.get_size(), pygame.SRCALPHA)
+    if not surf.get_flags() & pygame.SRCALPHA:
+        out.fill((0, 0, 0, 255))
+    out.blit(surf, (0, 0))
+    return out
+
+
+class TextureCache:
+    """Textura por "ranura", rehecha solo si cambia la Surface de origen.
+
+    Los textos ya vienen cacheados como Surface (TextCache, FallbackFont), que
+    devuelven el MISMO objeto mientras no cambien: se compara por identidad y se
+    guarda una referencia, asi un id liberado no se confunde con uno nuevo.
+    Subir una textura cuesta (rasterizar + copiar a la GPU): hacerlo en cada
+    cuadro anularia la ganancia del Renderer."""
+
+    def __init__(self, renderer: Renderer):
+        self.renderer = renderer
+        self._slots: dict[str, tuple[pygame.Surface, Texture]] = {}
+
+    def get(self, slot: str, surf: pygame.Surface) -> Texture:
+        hit = self._slots.get(slot)
+        if hit is not None and hit[0] is surf:
+            return hit[1]
+        tex = Texture.from_surface(self.renderer, surf)
+        self._slots[slot] = (surf, tex)
+        return tex
+
+    def blit(self, slot: str, surf: pygame.Surface, pos) -> None:
+        """Dibuja surf (via su textura cacheada) con la esquina sup. izq. en pos."""
+        x, y = pos
+        self.get(slot, surf).draw(dstrect=(x, y, surf.get_width(), surf.get_height()))
+
+
 class TextCache:
     """Cache de textos renderizados por "ranura" (HUD, linea de atajos...).
 
@@ -314,7 +345,7 @@ class TextCache:
         return surf
 
 
-def draw_metadata_bar(surf, font, w, info) -> None:
+def draw_metadata_bar(renderer, textures, font, w, info) -> None:
     """Barra de "now playing" pegada al borde superior. info: MediaInfo.
     font es un FallbackFont (soporta glifos no latinos: kanji, hangul...).
 
@@ -322,7 +353,8 @@ def draw_metadata_bar(surf, font, w, info) -> None:
     reproduccion) para verificar que llega completo; puede desbordar la ventana,
     no importa: es una barra de diagnostico, no la version final."""
     bar_h = px(META_BAR_H)
-    pygame.draw.rect(surf, META_BG, (0, 0, w, bar_h))
+    renderer.draw_color = META_BG
+    renderer.fill_rect((0, 0, w, bar_h))
     # Cada campo se incluye solo si existe; ninguno es obligatorio.
     parts = [p for p in (info.title, info.artist, info.album_title) if p]
     if info.playback_status:
@@ -334,7 +366,7 @@ def draw_metadata_bar(surf, font, w, info) -> None:
     text = font.render(label, color)
     x = max(px(8), (w - text.get_width()) // 2)
     y = (bar_h - text.get_height()) // 2
-    surf.blit(text, (x, y))
+    textures.blit("meta", text, (x, y))
 
 
 def thumb_box(w, h, scale: float = 1.0) -> int:
@@ -363,7 +395,7 @@ def _rounded_mask(size, radius, ss=4) -> pygame.Surface:
 
 def round_corners(surf, radius) -> pygame.Surface:
     """Devuelve una copia de surf con las esquinas redondeadas (bordes suaves)."""
-    out = surf.convert_alpha()
+    out = to_rgba(surf)
     mask = _rounded_mask(out.get_size(), radius)
     out.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
     return out
@@ -614,9 +646,18 @@ def main() -> None:
     theme.init_scale(eff["ui_scale"])
     desk_w, desk_h = pygame.display.get_desktop_sizes()[0]
     win_size = (min(px(1000), int(desk_w * 0.9)), min(px(560), int(desk_h * 0.9)))
-    screen = pygame.display.set_mode(win_size, pygame.RESIZABLE)
-    win = _display_window()   # handle para togglear borde / mover / redimensionar
-    pygame.display.set_caption("audioviz")
+    # Ventana + Renderer de SDL (4.1 de OPTIMIZACION.md): todo se dibuja en la
+    # GPU (rectangulos, cuadrilateros y texturas). No hay display surface: la
+    # ventana es un pygame.Window y el mismo objeto sirve para togglear borde,
+    # moverla, redimensionarla y pasar a pantalla completa (no se recrea nunca).
+    # Rotar/escalar texturas con filtro lineal (el vinilo girando): sin esto SDL
+    # usa vecino mas cercano y el disco se ve dentado.
+    os.environ.setdefault("SDL_RENDER_SCALE_QUALITY", "1")
+    win = pygame.Window("audioviz", win_size, resizable=True)
+    # vsync apagado: el ritmo lo sigue marcando clock.tick(fps), igual que antes
+    # (las ballistics se derivan del fps medido).
+    renderer = Renderer(win, vsync=False)
+    textures = TextureCache(renderer)   # textos del HUD, atajos y now-playing
     clock = pygame.time.Clock()
     # Fuentes: el HUD (solo ASCII) se pide cada cuadro a theme.font(), que la
     # cachea por tamano; la del now-playing (cualquier idioma) se rehace solo si
@@ -730,14 +771,17 @@ def main() -> None:
     panel = SettingsPanel(engine, view, THUMB_MODE_LABELS, visualizations,
                           on_source_change=persist_config)
     # Cache: el hilo del socket solo entrega bytes crudos; decodificar a
-    # Surface y convert_alpha() necesita el contexto de video, asi que se
-    # hace aca, en el hilo principal, y solo cuando cambian los bytes.
+    # Surface y subirla como textura se hace aca, en el hilo principal, y solo
+    # cuando cambian los bytes.
     thumb_raw = None
     thumb_surface: pygame.Surface | None = None
-    art_panel: pygame.Surface | None = None       # caratula + marco ya compuestos
-    art_panel_for: tuple | None = None            # (box, escala) para los que se compuso el panel
-    vinyl_base: pygame.Surface | None = None       # disco sin rotar, cacheado por diametro
+    art_tex: Texture | None = None                # caratula + marco ya compuestos, en la GPU
+    art_tex_for: tuple | None = None              # (box, escala) para los que se compuso
+    vinyl_tex: Texture | None = None              # disco sin rotar (la GPU lo rota), por diametro
     vinyl_diam: int | None = None
+    # Panel de configuracion: sigue dibujando con pygame.draw sobre una Surface
+    # (widgets, picker de color) y se sube como textura solo mientras esta abierto.
+    panel_surf: pygame.Surface | None = None
     vinyl_angle = 0.0                              # se acumula solo mientras hay play
     cover_palette: list | None = None             # 1..3 colores de la caratula actual
 
@@ -768,7 +812,7 @@ def main() -> None:
     # F11 alterna pantalla completa. Guardamos el tamano de la ventana (que el
     # usuario pudo haber redimensionado) para restaurarlo al volver.
     fullscreen = False
-    windowed_size = screen.get_size()
+    windowed_size = win.size
     applied_display = view.fullscreen_display   # monitor que ya esta aplicado
 
     # Estado del modo frameless-windowed (distinto de la pantalla completa):
@@ -787,8 +831,8 @@ def main() -> None:
         return max(0, min(idx, pygame.display.get_num_displays() - 1))
 
     def set_frameless(on: bool) -> None:
-        # Quita/pone el marco IN SITU (sin set_mode: 'screen' sigue valido y
-        # cambiar win.size redimensiona su superficie). Al entrar, sube la ventana
+        # Quita/pone el marco IN SITU (la ventana no se recrea: el Renderer sigue
+        # valido y cambiar win.size redimensiona su area de dibujo). Al entrar, sube la ventana
         # y la agranda 'top' px para que el area dibujable ocupe donde estaba la
         # title bar; al salir revierte ese delta exacto (los arrastres horizontales
         # y verticales del usuario se conservan, solo deshacemos la compensacion).
@@ -815,19 +859,32 @@ def main() -> None:
     def sync_on_top() -> None:
         # Aplica la preferencia always-on-top a la ventana actual. Idempotente y
         # sin efectos de geometria, asi que se puede llamar sin llevar la cuenta:
-        # al togglear, al cerrar el panel y tras recrear la ventana (F11).
+        # al togglear, al cerrar el panel y al entrar/salir de pantalla completa.
         win.always_on_top = view.always_on_top
 
-    def enter_fullscreen(idx: int):
-        # Ventana sin bordes (NOFRAME) del tamano del monitor elegido, MOVIDA a su
-        # esquina real. Reusar la ventana hace que set_mode(display=idx) se ignore
-        # (crece en el sitio), asi que reposicionamos a mano con el origen que da
-        # SDL_GetDisplayBounds. Devuelve (superficie, indice aplicado).
+    def enter_fullscreen(idx: int) -> int:
+        # La misma ventana, sin bordes ni redimension y del tamano del monitor
+        # elegido, MOVIDA a su esquina real (origen via SDL_GetDisplayBounds).
+        # Equivale al viejo set_mode(NOFRAME) sin recrear la ventana ni el
+        # Renderer (y sin perder sus texturas). Devuelve el indice aplicado.
         idx = clamp_display(idx)
         x, y, w, h = display_bounds(idx)
-        surf = pygame.display.set_mode((w, h), pygame.NOFRAME)
-        pygame.display.set_window_position((x, y))
-        return surf, idx
+        win.resizable = False
+        win.borderless = True
+        win.size = (w, h)
+        win.position = (x, y)
+        return idx
+
+    def leave_fullscreen() -> None:
+        # Vuelve a ventana con bordes y redimensionable, con el tamano previo y
+        # centrada en el monitor donde estaba la pantalla completa (si no, queda
+        # en la esquina con la barra de titulo fuera de la pantalla).
+        win.borderless = False
+        win.resizable = True
+        win.size = windowed_size
+        mx, my, mw, mh = display_bounds(applied_display)
+        ww, wh = windowed_size
+        win.position = (mx + max(0, (mw - ww) // 2), my + max(0, (mh - wh) // 2))
 
     # Restaura la preferencia frameless guardada (arrancamos en ventana, no en
     # pantalla completa, asi que se aplica directo sobre la ventana con bordes).
@@ -865,29 +922,20 @@ def main() -> None:
                     # en frameless le descontamos la compensacion de alto. El
                     # fullscreen es su propia ventana sin bordes (NOFRAME), asi que
                     # el estado frameless-windowed deja de estar aplicado.
-                    w, h = screen.get_size()
+                    w, h = win.size
                     windowed_size = (w, h - frameless_top) if frameless_applied else (w, h)
                     frameless_applied = False
                     dragging = False
-                    screen, applied_display = enter_fullscreen(view.fullscreen_display)
-                    win = _display_window()   # set_mode pudo recrear la ventana
+                    applied_display = enter_fullscreen(view.fullscreen_display)
                     sync_on_top()
                 else:
-                    # Volvemos a ventana redimensionable y la centramos en el
-                    # monitor donde estaba la pantalla completa; si no, se queda en
-                    # la esquina con la barra de titulo fuera de la pantalla.
-                    screen = pygame.display.set_mode(windowed_size, pygame.RESIZABLE)
-                    win = _display_window()
-                    mx, my, mw, mh = display_bounds(applied_display)
-                    ww, wh = windowed_size
-                    pygame.display.set_window_position(
-                        (mx + max(0, (mw - ww) // 2), my + max(0, (mh - wh) // 2)))
+                    leave_fullscreen()
                     # Re-aplica la preferencia frameless sobre la ventana restaurada.
                     if view.frameless:
                         set_frameless(True)
                     sync_on_top()
                 continue
-            if panel.handle(ev, screen.get_size()):
+            if panel.handle(ev, win.size):
                 continue
             # Ventana sin bordes: arrastre manual (no hay title bar que agarrar).
             # Solo con el panel cerrado (si esta abierto, panel.handle ya se llevo
@@ -967,15 +1015,15 @@ def main() -> None:
 
         # Si el panel cambio el monitor de destino mientras estamos en pantalla
         # completa, movemos la ventana al nuevo monitor en caliente. (El panel no
-        # puede llamar a set_mode el mismo: dejaria obsoleto este 'screen'.)
+        # mueve la ventana el mismo: lo aplica el bucle, que lleva el estado.)
         if fullscreen and view.fullscreen_display != applied_display:
-            screen, applied_display = enter_fullscreen(view.fullscreen_display)
-            win = _display_window()
+            applied_display = enter_fullscreen(view.fullscreen_display)
             sync_on_top()
 
         frame = engine.poll()          # <- lo unico que la GUI le pide al motor
-        screen.fill(BG)
-        w, h = screen.get_size()
+        renderer.draw_color = BG
+        renderer.clear()
+        w, h = win.size
 
         # Centro del conjunto disco+caratula+circulo: la X queda al medio; la Y la
         # controla circle_center como ALTURA (% del alto, 50 = mitad, el default de
@@ -1027,7 +1075,7 @@ def main() -> None:
                                 bars_cover_2col=view.bars_cover_2col)
             for viz in visualizations:
                 if view.enabled_viz.get(viz.id):
-                    viz.draw(screen, frame, ctx)
+                    viz.draw(renderer, frame, ctx)
 
         # Decodificamos la caratula SIEMPRE que cambien los bytes (aunque el arte
         # no se muestre): asi thumb_surface no queda viejo y la paleta de color
@@ -1040,16 +1088,16 @@ def main() -> None:
                 if raw is NO_ART:
                     # El servicio confirmo que la pista actual no tiene caratula:
                     # borramos lo que hubiera, no lo dejamos pegado de la anterior.
-                    thumb_surface = art_panel = art_panel_for = None
+                    thumb_surface = art_tex = art_tex_for = None
                     cover_palette = None
                 else:
                     try:
-                        decoded = pygame.image.load(io.BytesIO(raw)).convert_alpha()
+                        decoded = to_rgba(pygame.image.load(io.BytesIO(raw)))
                     except Exception:
                         decoded = None  # frame corrupto/incompleto: no tocamos lo que ya habia
                     if decoded is not None:
                         thumb_surface = decoded
-                        art_panel = art_panel_for = None  # invalida el panel: hay imagen nueva
+                        art_tex = art_tex_for = None  # invalida el panel: hay imagen nueva
                         cover_palette = extract_cover_palette(decoded)  # 1..3 colores, o None
 
         # C cicla entre caratula+disco / solo disco / solo caratula / nada.
@@ -1057,31 +1105,37 @@ def main() -> None:
         if show_vinyl or show_art:
             box = thumb_box(w, h, view.vinyl_scale)
 
-            # Disco de fondo: cacheado por diametro, rotado por frame.
+            # Disco de fondo: textura cacheada por diametro; la GPU la rota en
+            # cada cuadro (antes: rotozoom por CPU de toda la imagen).
             if show_vinyl:
                 diam = int(box * VINYL_ART_RATIO)
-                if vinyl_base is None or diam != vinyl_diam:
-                    vinyl_base = make_vinyl(diam)
+                if vinyl_tex is None or diam != vinyl_diam:
+                    vinyl_tex = Texture.from_surface(renderer, make_vinyl(diam))
                     vinyl_diam = diam
                 if spinning:
                     vinyl_angle = (vinyl_angle + VINYL_SPIN_DPS * clock.get_time() / 1000.0) % 360.0
-                rotated = pygame.transform.rotozoom(vinyl_base, vinyl_angle, 1.0)
-                screen.blit(rotated, rotated.get_rect(center=center))
+                # rotozoom giraba en sentido antihorario con angulo positivo; SDL gira
+                # en sentido horario: se niega para conservar el sentido de giro.
+                dst = pygame.Rect(0, 0, diam, diam)
+                dst.center = center
+                vinyl_tex.draw(dstrect=dst, angle=-vinyl_angle)
 
             # Caratula + marco encima (estaticos), solo si hay imagen. El panel
             # se rehace si la imagen cambio (invalidado arriba) o si cambio el
             # tamano de la ventana (box distinto).
             if show_art and thumb_surface is not None:
                 # La clave incluye la escala de UI: el marco (px) cambia con ella.
-                if art_panel is None or art_panel_for != (box, theme.scale()):
-                    art_panel = build_art_panel(thumb_surface, box)
-                    art_panel_for = (box, theme.scale())
-                screen.blit(art_panel, art_panel.get_rect(center=center))
+                if art_tex is None or art_tex_for != (box, theme.scale()):
+                    art_tex = Texture.from_surface(renderer, build_art_panel(thumb_surface, box))
+                    art_tex_for = (box, theme.scale())
+                dst = art_tex.get_rect()
+                dst.center = center
+                art_tex.draw(dstrect=dst)
 
         # Barra de now-playing: se pinta ahora, encima del circulo y el vinilo, para
         # que ninguna visualizacion la tape (su alto ya se reservo arriba en header_h).
         if media_info is not None:
-            draw_metadata_bar(screen, meta_font(), w, media_info)
+            draw_metadata_bar(renderer, textures, meta_font(), w, media_info)
 
         # HUD de datos (esquina sup. izq.) y linea de ayuda con atajos. Ambos son
         # desactivables desde el panel (tabs "visual" y "datos"). Un cursor
@@ -1099,7 +1153,7 @@ def main() -> None:
             x = px(HUD_MARGIN)
             if view.hud_source:
                 name_surf = hud_text.render("hud_source", font, engine.source_name, src_color)
-                screen.blit(name_surf, (x, hud_y))
+                textures.blit("hud_source", name_surf, (x, hud_y))
                 x += name_surf.get_width()
             if frame is not None:
                 parts = []
@@ -1120,7 +1174,7 @@ def main() -> None:
             else:
                 rest = f"  |  {t('hud_waiting')}"
             if rest:
-                screen.blit(hud_text.render("hud_rest", font, rest, TEXT), (x, hud_y))
+                textures.blit("hud_rest", hud_text.render("hud_rest", font, rest, TEXT), (x, hud_y))
             hud_y += px(HUD_LINE_H)
         if view.show_keybinds:
             # Teclas de fuente en el hint: solo las mapeadas en este SO (keymap) y,
@@ -1133,9 +1187,19 @@ def main() -> None:
                                 and (name != "fb2k" or engine.fb2k_enabled))
             keys_line = (f"{src_keys} {t('kb_source')}   Q/A attack   W/S decay   M metadata   "
                          f"C {t('kb_view')}   T on-top   F11 {t('kb_fullscreen')}   TAB config   ESC {t('kb_exit')}")
-            screen.blit(hud_text.render("keybinds", font, keys_line, GRID), (px(HUD_MARGIN), hud_y))
-        panel.draw(screen)   # modal encima de todo, si esta abierto
-        pygame.display.flip()
+            textures.blit("keybinds", hud_text.render("keybinds", font, keys_line, GRID),
+                          (px(HUD_MARGIN), hud_y))
+        # Panel modal encima de todo, si esta abierto: se dibuja como siempre en
+        # una Surface transparente del tamano de la ventana y se sube entera como
+        # textura en cada cuadro (solo mientras esta abierto: hover, sliders y el
+        # picker cambian con el mouse). Cerrado no cuesta nada.
+        if panel.open:
+            if panel_surf is None or panel_surf.get_size() != (w, h):
+                panel_surf = pygame.Surface((w, h), pygame.SRCALPHA)
+            panel_surf.fill((0, 0, 0, 0))
+            panel.draw(panel_surf)
+            Texture.from_surface(renderer, panel_surf).draw()
+        renderer.present()
 
         dt = clock.tick(args.fps) / 1000.0
         elapsed += dt

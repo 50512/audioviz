@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 
-import pygame
+from pygame._sdl2.video import Renderer
 
 from ..engine import VizFrame
 from ..theme import px
@@ -67,7 +67,7 @@ class CircleBarsVisualization(Visualization):
         self._grad_key = key
         return self._grad
 
-    def draw(self, surf: pygame.Surface, frame: VizFrame, ctx: RenderContext) -> None:
+    def draw(self, r: Renderer, frame: VizFrame, ctx: RenderContext) -> None:
         # Unifica canales: un unico espectro (promedio) para todo el anillo.
         mono = frame.normalized().mean(axis=0)   # (n_bands,) en 0..1
         n = len(mono)
@@ -101,15 +101,16 @@ class CircleBarsVisualization(Visualization):
         half = slot * 0.5 * FILL                 # semiancho angular de cada barra
         symmetric = ctx.circle_symmetric
 
+        lengths = mono.tolist()   # floats nativos (indexar numpy por barra es lento)
         for i in range(n):
-            # float() nativo a proposito: pygame.draw.polygon rechaza escalares
-            # numpy.float32 (los que trae el frame) como coordenadas.
-            length = max(min_len, float(mono[i]) * max_len)
+            length = max(min_len, lengths[i] * max_len)
             a = -math.pi / 2.0 + i * slot        # 0 arriba, avanza en sentido horario
             a0, a1 = a - half, a + half
             r_out = inner + length
             cos0, sin0 = math.cos(a0), math.sin(a0)
             cos1, sin1 = math.cos(a1), math.sin(a1)
+            # Cuna = cuadrilatero relleno por la GPU (fill_quad), mismos 4 puntos
+            # que antes iban a pygame.draw.polygon.
             pts = (
                 (cx + inner * cos0, cy + inner * sin0),
                 (cx + r_out * cos0, cy + r_out * sin0),
@@ -125,4 +126,5 @@ class CircleBarsVisualization(Visualization):
                 color = grad[int(t * (n - 1))]
             else:
                 color = grad[i]                  # lineal por banda (con costura arriba)
-            pygame.draw.polygon(surf, color, pts)
+            r.draw_color = color
+            r.fill_quad(*pts)

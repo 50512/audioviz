@@ -14,7 +14,7 @@ un degradado (mismos modos que el circulo, ver gradient.py) con dos alcances:
 
 from __future__ import annotations
 
-import pygame
+from pygame._sdl2.video import Renderer
 
 from ..engine import VizFrame
 from ..theme import px
@@ -40,21 +40,31 @@ BARS_COVER_2_LABELS = ["cover2_gradient", "cover2_channel"]
 DEFAULT_BARS_COVER_2 = "gradient"
 
 
-def draw_channel(surf, band_h, rect, color, reverse=False):
-    """band_h: (n_bands,) en 0..1. rect: (x, y, w, h).
+def draw_channel(r, band_h, rect, color, reverse=False):
+    """r: el Renderer. band_h: (n_bands,) en 0..1. rect: (x, y, w, h).
     color: un RGB solido, o una secuencia de n colores indexada por banda.
     reverse invierte el orden de dibujo (agudos primero); el color, al indexarse
-    por banda, sigue pegado a su banda pase lo que pase."""
+    por banda, sigue pegado a su banda pase lo que pase.
+
+    Cada barra es un fill_rect (lo rellena la GPU); el CPU solo calcula alturas.
+    Con color solido el draw_color se fija una vez para todo el canal."""
     x, y, w, h = rect
     n = len(band_h)
     bw = w / n
+    width = int(bw) - 1
+    if width <= 0:          # barras sin ancho (ventana muy angosta): nada que dibujar
+        return
     solid = isinstance(color, tuple)
+    if solid:
+        r.draw_color = color
     order = range(n - 1, -1, -1) if reverse else range(n)
+    heights = band_h.tolist()   # floats nativos: indexar numpy por barra es lento
     for pos, bi in enumerate(order):
-        bh = max(1, int(band_h[bi] * h))
+        bh = max(1, int(heights[bi] * h))
         bx = int(x + pos * bw)
-        pygame.draw.rect(surf, color if solid else color[bi],
-                         (bx + 1, y + h - bh, int(bw) - 1, bh))
+        if not solid:
+            r.draw_color = color[bi]
+        r.fill_rect((bx + 1, y + h - bh, width, bh))
 
 
 class BarsVisualization(Visualization):
@@ -102,7 +112,7 @@ class BarsVisualization(Visualization):
         self._cache_key = key
         return self._cache
 
-    def draw(self, surf: pygame.Surface, frame: VizFrame, ctx: RenderContext) -> None:
+    def draw(self, r: Renderer, frame: VizFrame, ctx: RenderContext) -> None:
         heights = frame.normalized()           # (channels, n_bands) en 0..1
         ch = frame.channels
         n = heights.shape[1]
@@ -158,13 +168,15 @@ class BarsVisualization(Visualization):
             bottom = top + plot_h
 
             left_w = half - pad - gap // 2
-            pygame.draw.line(surf, ctx.grid_color, (pad, bottom), (pad + left_w, bottom))
-            draw_channel(surf, heights[0], (pad, bottom - bar_h, left_w, bar_h), left_col)
+            r.draw_color = ctx.grid_color
+            r.draw_line((pad, bottom), (pad + left_w, bottom))
+            draw_channel(r, heights[0], (pad, bottom - bar_h, left_w, bar_h), left_col)
 
             right_x = half + gap // 2
             right_w = w - pad - right_x
-            pygame.draw.line(surf, ctx.grid_color, (right_x, bottom), (right_x + right_w, bottom))
-            draw_channel(surf, heights[1], (right_x, bottom - bar_h, right_w, bar_h), right_col,
+            r.draw_color = ctx.grid_color
+            r.draw_line((right_x, bottom), (right_x + right_w, bottom))
+            draw_channel(r, heights[1], (right_x, bottom - bar_h, right_w, bar_h), right_col,
                          reverse=True)
         else:
             # Mono/multicanal: filas apiladas. El alcance "extremos" no tiene
@@ -181,5 +193,6 @@ class BarsVisualization(Visualization):
                     col = stops[c % len(stops)] if use_cover else chan[c % len(chan)]
                 else:
                     col = row_col
-                pygame.draw.line(surf, ctx.grid_color, (pad, bottom), (w - pad, bottom))
-                draw_channel(surf, heights[c], (pad, bottom - bar_h, w - 2 * pad, bar_h), col)
+                r.draw_color = ctx.grid_color
+                r.draw_line((pad, bottom), (w - pad, bottom))
+                draw_channel(r, heights[c], (pad, bottom - bar_h, w - 2 * pad, bar_h), col)

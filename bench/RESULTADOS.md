@@ -40,3 +40,37 @@ llamadas a `pygame.draw.polygon` (código C, rasterizado por software), no la
 trigonometría en Python. Esa parte se va a la GPU con `fill_quad` en el 4.1.
 Decisión: revertido por ganancia mínima (ver `PROGRESS.md`). La fila «Antes»
 es el estado actual del círculo.
+
+## 4.1: Renderer + Texture (dibujo por GPU), con ventana real
+
+Para el 4.1 el headless no sirve: con el driver dummy SDL usa su renderer por
+software, así que no se ve la GPU. Se midió con `bench.py --display`: ventana
+real en el escritorio (KDE Wayland; SDL usa x11/XWayland, igual que la app),
+1750×980 px (escala de UI 1,75), `--source tone`, 60 fps, 3 corridas de 20 s.
+Mismo método de CPU (incluye el CPU del driver de video dentro del proceso).
+Tasa de cuadros verificada igual en ambas versiones (~62 fps medidos), así que
+la baja de CPU no viene de dibujar menos.
+
+| Fecha | Estado | Vista | CPU corridas (%) | CPU mediana (%) |
+|---|---|---|---|---|
+| 2026-12-13 | Antes (commit `7442606`) | default (barras) | 44.3 / 44.5 / 44.5 | **44.5** |
+| 2026-12-13 | Antes (commit `7442606`) | barras + círculo | 46.5 / 46.4 / 46.7 | **46.5** |
+| 2026-12-13 | + 4.1 | default (barras) | 13.6 / 13.7 / 13.8 | **13.7** (−69 %) |
+| 2026-12-13 | + 4.1 | barras + círculo | 14.9 / 14.6 / 14.7 | **14.7** (−68 %) |
+
+Headless con la versión 4.1 (renderer por software de SDL, el peor caso: una
+máquina sin aceleración): default 22.5 % (antes 22.3 %), barras + círculo
+23.9 % (antes 22.9 %). Sin GPU queda igual o apenas peor; no es el caso de uso.
+
+Perfil post-4.1 (cProfile, ventana real, 15 s, barras + círculo): el hilo
+principal pasa casi todo el tiempo esperando en `clock.tick`. Lo que queda en
+Python, por 15 s: `analysis.bands_from_edges` 0,48 s (~3 % de un núcleo; hace
+~100 reducciones numpy por cuadro, una por banda), `analysis.spectra` 0,29 s,
+`circle_bars.draw` 0,30 s, `bars.draw_channel` 0,15 s, `present` 0,15 s. El
+análisis pasó a pesar más que el dibujo.
+
+`bench/circle_micro.py` con la versión 4.1: `draw` del círculo 395,8 → 165,1 µs
+(renderer por software en ventana oculta; el Renderer encola los comandos y
+rasteriza al presentar, así que esto mide sobre todo el costo de las llamadas
+Python). El hash de píxeles cambia respecto a la versión con Surface: los bordes
+de las cuñas se rasterizan distinto.
