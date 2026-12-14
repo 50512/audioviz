@@ -71,6 +71,7 @@ META_FONT_SIZE = 15
 HUD_FONT_SIZE = 14
 HUD_LINE_H = 18
 HUD_MARGIN = 16
+HUD_FPS_REFRESH_S = 0.5   # cada cuanto se actualiza el valor de fps del HUD
 # La barra de now-playing puede traer cualquier idioma. Consolas (primaria)
 # mantiene el look monoespaciado del ASCII; las de reserva cubren japones
 # (kana + kanji + Han, asi que tambien chino), coreano (hangul) y emojis.
@@ -288,6 +289,28 @@ class FallbackFont:
             x += adv
 
         self._cache_key, self._cache_surf = key, surf
+        return surf
+
+
+class TextCache:
+    """Cache de textos renderizados por "ranura" (HUD, linea de atajos...).
+
+    Cada ranura recuerda su ultimo (fuente, texto, color) y la surface
+    resultante: solo se vuelve a llamar a font.render si algo de eso cambio.
+    La fuente entra en la clave por identidad: theme.font() crea objetos nuevos
+    al cambiar la escala de UI, asi que eso invalida solo. El idioma, el keymap
+    o fb2k cambian el texto, y tambien invalidan solo."""
+
+    def __init__(self):
+        self._slots: dict[str, tuple[tuple, pygame.Surface]] = {}
+
+    def render(self, slot: str, font, text: str, color) -> pygame.Surface:
+        key = (font, text, tuple(color))   # font: se compara por identidad
+        hit = self._slots.get(slot)
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        surf = font.render(text, True, color)
+        self._slots[slot] = (key, surf)
         return surf
 
 
@@ -618,6 +641,13 @@ def main() -> None:
     # callback (aun no existia), asi que lo detectamos comparando lo pedido con
     # lo que quedo activo.
     source_flash_until = 0.0
+
+    # Textos del HUD y de la ayuda: se renderizan solo si cambian (ver TextCache).
+    # Los fps se muestran redondeados y se refrescan HUD_FPS_REFRESH_S, no en
+    # cada cuadro: si no, el texto cambiaria casi siempre y la cache no serviria.
+    hud_text = TextCache()
+    hud_fps_shown = 0.0
+    hud_fps_next = 0.0
 
     def arm_source_flash(*_):
         nonlocal source_flash_until
@@ -1068,7 +1098,7 @@ def main() -> None:
                 src_color = SOURCE_FLASH_COLOR
             x = px(HUD_MARGIN)
             if view.hud_source:
-                name_surf = font.render(engine.source_name, True, src_color)
+                name_surf = hud_text.render("hud_source", font, engine.source_name, src_color)
                 screen.blit(name_surf, (x, hud_y))
                 x += name_surf.get_width()
             if frame is not None:
@@ -1082,12 +1112,15 @@ def main() -> None:
                 if view.hud_ballistics:
                     parts.append(f"attack {engine.attack_ms:.0f}ms  decay {engine.decay_ms:.0f}ms")
                 if view.hud_fps:
-                    parts.append(f"{clock.get_fps():.0f} fps")
+                    if now_s >= hud_fps_next:
+                        hud_fps_shown = clock.get_fps()
+                        hud_fps_next = now_s + HUD_FPS_REFRESH_S
+                    parts.append(f"{hud_fps_shown:.0f} fps")
                 rest = "".join(f"  |  {p}" for p in parts)
             else:
                 rest = f"  |  {t('hud_waiting')}"
             if rest:
-                screen.blit(font.render(rest, True, TEXT), (x, hud_y))
+                screen.blit(hud_text.render("hud_rest", font, rest, TEXT), (x, hud_y))
             hud_y += px(HUD_LINE_H)
         if view.show_keybinds:
             # Teclas de fuente en el hint: solo las mapeadas en este SO (keymap) y,
@@ -1098,8 +1131,9 @@ def main() -> None:
             src_keys = "/".join(lbl for key, lbl, name in SOURCE_KEYS
                                 if keymap.get(key) == name
                                 and (name != "fb2k" or engine.fb2k_enabled))
-            screen.blit(font.render(f"{src_keys} {t('kb_source')}   Q/A attack   W/S decay   M metadata   C {t('kb_view')}   T on-top   F11 {t('kb_fullscreen')}   TAB config   ESC {t('kb_exit')}",
-                                    True, GRID), (px(HUD_MARGIN), hud_y))
+            keys_line = (f"{src_keys} {t('kb_source')}   Q/A attack   W/S decay   M metadata   "
+                         f"C {t('kb_view')}   T on-top   F11 {t('kb_fullscreen')}   TAB config   ESC {t('kb_exit')}")
+            screen.blit(hud_text.render("keybinds", font, keys_line, GRID), (px(HUD_MARGIN), hud_y))
         panel.draw(screen)   # modal encima de todo, si esta abierto
         pygame.display.flip()
 
