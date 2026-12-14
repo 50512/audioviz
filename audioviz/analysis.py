@@ -2,9 +2,23 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
 
 from .sources import Frame
+
+
+@lru_cache(maxsize=8)
+def _hann(n: int) -> tuple[np.ndarray, float]:
+    """Ventana de Hann de n muestras, ya como columna (n, 1) para multiplicar
+    todos los canales de una vez, y 2/sum(ventana) (ganancia coherente, ver
+    spectra). Depende solo de n: se calcula una vez por tamano de ventana.
+    Se marca de solo lectura para que nadie modifique la copia compartida."""
+    w = np.hanning(n)
+    w.flags.writeable = False
+    return w[:, None], 2.0 / float(np.sum(w))
+
 
 DB_FLOOR = -70.0
 DB_CEIL = 0.0
@@ -25,14 +39,14 @@ def spectra(frame: Frame) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     with np.errstate(divide="ignore"):
         peaks_db = 20.0 * np.log10(np.maximum(peaks, 1e-12))
 
-    window = np.hanning(n)
+    window, gain = _hann(n)
 
     # axis=0 procesa todos los canales de una pasada, sin bucle en Python.
     # La division por sum(window) es la ganancia coherente de la ventana: sin
     # ella la magnitud escala con N y el grafico satura (y cambia de brillo al
     # tocar el tamano de ventana). Con ella, 0 dBFS = senoidal a fondo de escala.
-    mags = np.abs(np.fft.rfft(audio * window[:, None], axis=0))
-    mags *= 2.0 / np.sum(window)
+    mags = np.abs(np.fft.rfft(audio * window, axis=0))
+    mags *= gain
     mags = mags.T
 
     freqs = np.fft.rfftfreq(n, d=1.0 / frame.sample_rate)
