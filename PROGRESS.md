@@ -50,11 +50,26 @@ En el orden sugerido por `OPTIMIZACION.md`:
 
 | # | Cambio | Cuándo | Notas |
 |---|---|---|---|
-| 2.4 | `_READ_MS` 5 → 20 ms (`sources/linux/pipewire.py`) | Antes del 4.1 | Su peso relativo crece después del 4.1 |
-| 2.6 | Bajar fps con la ventana minimizada / sin foco | Antes del 4.1 | Eventos `WINDOWMINIMIZED`, `WINDOWFOCUSLOST` |
 | 3.2 | Círculo con numpy (`visualizations/circle_bars.py`) | Antes o durante el 4.1 | cos/sin e índices de color precalculados; alimentan `fill_quad` |
 | 4.1 | Migrar a `pygame._sdl2.video` (Renderer + Texture) | — | Incluye lo útil de 3.1 (geometría de barras con numpy) y el vinilo como textura rotada |
 | 2.5 | Bajar fps en pausa | Después del 4.1 | Esperar a que las barras caigan al piso antes de bajar el ritmo |
+
+## Descartados por decisión
+
+La tabla los marcaba como aplicables, pero se decidió no hacerlos (2026-12-13):
+
+- **2.4** `_READ_MS` 5 → 20 ms (`sources/linux/pipewire.py`). Se probó y se
+  revirtió: la ganancia es demasiado chica para dejar el cambio.
+  - Medido con captura real (PipeWire, música sonando, 60 fps): CPU 22,8 % →
+    22,3 % con 20 ms, 22,4 % con 15 ms, 22,7 % con 10 ms.
+  - Con 20 ms, ~21 % de los cuadros a 60 fps repiten la ventana de audio
+    anterior (tirones), que es justo lo que el valor 5 había corregido; con
+    15 ms, ~11 %. Solo 10 ms (o menos) no repite cuadros, y ahí la ganancia
+    queda dentro del ruido.
+- **2.6** Bajar fps con la ventana sin foco o tapada. No aplica al uso real:
+  un visualizador casi nunca tiene el foco, y se usa con una terminal (Konsole)
+  transparente encima, así que «sin foco» o «tapada» no significa «no se ve».
+  Bajar fps en esos casos degradaría justo el caso de uso normal.
 
 Descartados según la tabla (no se hacen): 2.1, 3.1 como paso aparte, 3.3, 3.4,
 3.5 (salvo que el perfil post-4.1 diga lo contrario).

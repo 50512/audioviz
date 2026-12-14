@@ -220,9 +220,9 @@ migración o no tiene que ver con el dibujo.
 | **2.1** Vinilo | La textura rota en la GPU sin costo: queda obsoleto | **No.** Como mucho, el parche de "rotar solo si avanzó ≥ 1°" si el 4.1 se va a demorar meses |
 | **2.2** Caché de HUD y atajos | Sobrevive. Con Renderer es aún más necesario: `render` en cada cuadro pasaría a ser rasterizar + crear una `Texture` + subirla | **Sí, antes del 4.1.** Es la misma lógica de "regenerar solo si cambia", guardando texturas en vez de surfaces |
 | **2.3** Ventana de Hann | No depende del dibujo | **Sí.** Gratis |
-| **2.4** `_READ_MS` 5 → 20 ms | No depende del dibujo. Después del 4.1, el hilo lector y el análisis son la mayor parte del CPU que queda | **Sí.** Su peso relativo aumenta |
+| **2.4** `_READ_MS` 5 → 20 ms | No depende del dibujo. Después del 4.1, el hilo lector y el análisis son la mayor parte del CPU que queda | ~~Sí~~ **Descartado** (2026-12-13): ganancia mínima y con 20 ms hay tirones a 60 fps. Ver `PROGRESS.md` |
 | **2.5** Bajar fps en pausa | No depende del dibujo (con la corrección de arriba) | **Sí, después del 4.1.** Para la batería; pocas líneas |
-| **2.6** Ventana minimizada/tapada | No depende del dibujo | **Sí.** Pocas líneas |
+| **2.6** Ventana minimizada/tapada | No depende del dibujo | ~~Sí~~ **Descartado** (2026-12-13): el visualizador se usa sin foco y con una terminal transparente encima. Ver `PROGRESS.md` |
 | **3.1** Barras | Se reescriben en el 4.1; solo sobrevive la geometría precalculada | **No como paso aparte.** Hacer la parte de numpy dentro del 4.1 |
 | **3.2** Círculo con numpy | Sobrevive casi entero: cos/sin e índices de color precalculados alimentan `fill_quad` | **Sí.** Antes o durante el 4.1 |
 | **3.3** Dirty rects / capa estática | Con Renderer se limpia y redibuja todo cada cuadro; las texturas estáticas cuestan casi nada | **No.** Trabajo descartado |
@@ -234,7 +234,7 @@ migración o no tiene que ver con el dibujo.
 ## Orden sugerido
 
 1. **1.1** (30 fps) → medir.
-2. **2.2 + 2.3 + 2.4 + 2.6** (cambios chicos que sobreviven al 4.1) → medir.
+2. **2.2 + 2.3** (cambios chicos que sobreviven al 4.1) → medir. (2.4 y 2.6 descartados.)
 3. **3.2** (círculo con numpy: se reutiliza tal cual en el 4.1).
 4. **4.1**: barras con `fill_rect` y geometría precalculada en numpy (lo útil
    de 3.1), círculo con `fill_quad`, vinilo como textura rotada.
