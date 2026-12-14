@@ -224,7 +224,7 @@ migración o no tiene que ver con el dibujo.
 | **2.5** Bajar fps en pausa | No depende del dibujo (con la corrección de arriba) | **Sí, después del 4.1.** Para la batería; pocas líneas |
 | **2.6** Ventana minimizada/tapada | No depende del dibujo | ~~Sí~~ **Descartado** (2026-12-13): el visualizador se usa sin foco y con una terminal transparente encima. Ver `PROGRESS.md` |
 | **3.1** Barras | Se reescriben en el 4.1; solo sobrevive la geometría precalculada | **No como paso aparte.** Hacer la parte de numpy dentro del 4.1 |
-| **3.2** Círculo con numpy | Sobrevive casi entero: cos/sin e índices de color precalculados alimentan `fill_quad` | **Sí.** Antes o durante el 4.1 |
+| **3.2** Círculo con numpy | Sobrevive casi entero: cos/sin e índices de color precalculados alimentan `fill_quad` | ~~Sí~~ **Descartado** (2026-12-13): probado, −10 % en `draw` pero sin cambio en la app; el 4.1 reescribe `draw()` igual. Ver `PROGRESS.md` |
 | **3.3** Dirty rects / capa estática | Con Renderer se limpia y redibuja todo cada cuadro; las texturas estáticas cuestan casi nada | **No.** Trabajo descartado |
 | **3.4** `convert()`/`convert_alpha()` | El formato solo importa al subir la textura, una vez | **No** (salvo que el 4.1 se posponga mucho) |
 | **3.5** Análisis en otro hilo | En teoría gana importancia, pero la FFT de ~4800 muestras × 2 canales tarda microsegundos y el hilo agrega estado compartido | **No**, salvo que el perfil post-4.1 diga lo contrario |
@@ -235,8 +235,8 @@ migración o no tiene que ver con el dibujo.
 
 1. **1.1** (30 fps) → medir.
 2. **2.2 + 2.3** (cambios chicos que sobreviven al 4.1) → medir. (2.4 y 2.6 descartados.)
-3. **3.2** (círculo con numpy: se reutiliza tal cual en el 4.1).
+3. ~~**3.2**~~ (descartado: sin ganancia visible; ver `PROGRESS.md`).
 4. **4.1**: barras con `fill_rect` y geometría precalculada en numpy (lo útil
-   de 3.1), círculo con `fill_quad`, vinilo como textura rotada.
+   de 3.1), círculo con `fill_quad` (precalcular con numpy solo si el perfil lo pide), vinilo como textura rotada.
 5. **2.5** (pausa) sobre la versión con Renderer.
 6. Medir con `py-spy`; considerar **3.5** solo si el análisis domina el perfil.

@@ -44,13 +44,19 @@ Registro completo y metodología en `bench/RESULTADOS.md`; se mide con
 | + 2.2 | 22.8 | 240.5 |
 | + 2.3 | 22.3 | 186.1 |
 
+Círculo (3.2), ver `bench/RESULTADOS.md`:
+
+| Estado | draw del círculo (µs) | CPU solo círculo (%) | CPU barras + círculo (%) |
+|---|---|---|---|
+| Antes de 3.2 | 395.8 | 21.7 | 22.9 |
+| + 3.2 (probado y revertido) | 357.6 | 21.6 | 22.9 |
+
 ## Pendientes
 
 En el orden sugerido por `OPTIMIZACION.md`:
 
 | # | Cambio | Cuándo | Notas |
 |---|---|---|---|
-| 3.2 | Círculo con numpy (`visualizations/circle_bars.py`) | Antes o durante el 4.1 | cos/sin e índices de color precalculados; alimentan `fill_quad` |
 | 4.1 | Migrar a `pygame._sdl2.video` (Renderer + Texture) | — | Incluye lo útil de 3.1 (geometría de barras con numpy) y el vinilo como textura rotada |
 | 2.5 | Bajar fps en pausa | Después del 4.1 | Esperar a que las barras caigan al piso antes de bajar el ritmo |
 
@@ -70,6 +76,19 @@ La tabla los marcaba como aplicables, pero se decidió no hacerlos (2026-12-13):
   un visualizador casi nunca tiene el foco, y se usa con una terminal (Konsole)
   transparente encima, así que «sin foco» o «tapada» no significa «no se ve».
   Bajar fps en esos casos degradaría justo el caso de uso normal.
+
+- **3.2** Círculo con numpy (`visualizations/circle_bars.py`). Se probó y se
+  revirtió: en la app no se nota.
+  - Medido: `draw` del círculo 396 → 358 µs (−10 %, píxeles idénticos), pero
+    CPU de la app sin cambio (21,7 % → 21,6 % solo círculo; 22,9 % → 22,9 % con
+    barras). Ahorra ~40 µs por cuadro (~0,2 % de un núcleo a 60 fps): el costo
+    real son las 126 llamadas a `pygame.draw.polygon` (rasterizado por CPU).
+  - La tabla lo justificaba porque los arrays sobreviven al 4.1, pero el 4.1
+    reescribe `draw()` igual, y con `fill_quad` sigue habiendo una llamada
+    Python por barra: precalcular solo ahorraría esos mismos ~40 µs. Si el
+    perfil post-4.1 lo pide, se hace directo en la versión con Renderer.
+  - Se conservan las herramientas de medición (`bench.py --viz`,
+    `bench/circle_micro.py`) para comparar el círculo en el 4.1.
 
 Descartados según la tabla (no se hacen): 2.1, 3.1 como paso aparte, 3.3, 3.4,
 3.5 (salvo que el perfil post-4.1 diga lo contrario).

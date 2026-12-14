@@ -15,6 +15,9 @@ comparar versiones entre si en la misma maquina.
 
 Uso:
     .venv/bin/python bench/bench.py [--tree DIR] [--seconds 20] [--reps 3] [--fps 60]
+                                    [--viz circle | bars,circle]
+--viz elige las visualizaciones activas con un config temporal (el circulo viene
+apagado por defecto y solo se activa por config); sin --viz: --no-config.
 --tree permite medir otra copia del repo (p. ej. un `git worktree` de un commit).
 """
 
@@ -24,26 +27,42 @@ import resource
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
+import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def run_viz(tree: Path, seconds: float, fps: float) -> float:
+def run_viz(tree: Path, seconds: float, fps: float, viz: str) -> float:
     env = dict(os.environ,
                SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy",
                DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent",
                PYGAME_HIDE_SUPPORT_PROMPT="1")
+    cmd = [sys.executable, str(tree / "run_visualizer.py"),
+           "--source", "tone", "--seconds", str(seconds), "--fps", str(fps)]
+    tmp = None
+    if viz == "default":
+        cmd.append("--no-config")
+    else:
+        # Las visualizaciones activas solo se eligen por archivo de config: se
+        # arma uno temporal (XDG_CONFIG_HOME aparte) para no tocar el del usuario.
+        tmp = tempfile.TemporaryDirectory()
+        on = set(viz.split(","))
+        cfg_dir = Path(tmp.name) / "audioviz"
+        cfg_dir.mkdir()
+        (cfg_dir / "config.json").write_text(json.dumps(
+            {"enabled_viz": {"bars": "bars" in on, "circle": "circle" in on}}))
+        env["XDG_CONFIG_HOME"] = tmp.name
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
     t0 = time.monotonic()
-    subprocess.run([sys.executable, str(tree / "run_visualizer.py"),
-                    "--source", "tone", "--no-config",
-                    "--seconds", str(seconds), "--fps", str(fps)],
-                   cwd=tree, env=env, check=True,
+    subprocess.run(cmd, cwd=tree, env=env, check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     wall = time.monotonic() - t0
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    if tmp is not None:
+        tmp.cleanup()
     cpu = (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
     return 100.0 * cpu / wall
 
@@ -72,9 +91,12 @@ def main() -> None:
     ap.add_argument("--seconds", type=float, default=20.0)
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--fps", type=float, default=60.0)
+    ap.add_argument("--viz", default="default",
+                    help="default (sin config: solo barras) o lista de visualizaciones "
+                         "activas, p. ej. circle o bars,circle")
     args = ap.parse_args()
 
-    cpus = [run_viz(args.tree, args.seconds, args.fps) for _ in range(args.reps)]
+    cpus = [run_viz(args.tree, args.seconds, args.fps, args.viz) for _ in range(args.reps)]
     spec = bench_spectra(args.tree)
     print(f"cpu_pct_runs={' '.join(f'{c:.1f}' for c in cpus)}")
     print(f"cpu_pct_median={statistics.median(cpus):.1f}")
