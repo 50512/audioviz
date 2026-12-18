@@ -116,12 +116,16 @@ class RingBuffer:
             self._write = end % self._capacity
             self._filled = min(self._filled + n, self._capacity)
 
-    def read_last(self, n: int) -> np.ndarray | None:
-        """Las n muestras mas recientes, en orden cronologico."""
+    def read_last(self, n: int, skip: int = 0) -> np.ndarray | None:
+        """Las n muestras mas recientes, en orden cronologico.
+
+        Con skip > 0, la ventana termina `skip` frames ANTES de la muestra mas
+        reciente (lectura con retraso: la usa la fuente alsatap, cuyo audio llega
+        antes de sonar). Si no hay n + skip frames escritos, devuelve None."""
         with self._lock:
-            if self._filled < n:
+            if self._filled < n + skip or n + skip > self._capacity:
                 return None
-            start = (self._write - n) % self._capacity
+            start = (self._write - skip - n) % self._capacity
             if start + n <= self._capacity:
                 return self._buf[start:start + n].copy()
             cut = self._capacity - start

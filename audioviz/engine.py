@@ -49,6 +49,9 @@ def make_source(name: str, **kw) -> AudioSource:
     if name == "pipewire":
         from .sources import PipeWireSource
         return PipeWireSource(**kw)
+    if name == "alsatap":
+        from .sources import AlsaTapSource
+        return AlsaTapSource(**kw)
     if name == "tone":
         from .sources import ToneSource
         return ToneSource(**kw)

@@ -4,7 +4,7 @@ Cada fuente se etiqueta con el SO en el que puede correr:
 
     generic  -> cualquier SO (solo numpy)
     windows  -> solo Windows (WASAPI via pyaudiowpatch, o fb2k via WebSocket)
-    linux    -> solo Linux (aun no hay ninguna)
+    linux    -> solo Linux (PipeWire, y el tap ALSA de Feishin/MPV)
 
 De aca sale la UNICA fuente de verdad de "que fuentes existen y cuales aplican
 en este SO". El motor, el visualizador y la config la consumen en vez de repetir
@@ -21,7 +21,7 @@ import sys
 from .base import AudioSource, Frame, LatestSlot, RingBuffer
 
 __all__ = ["AudioSource", "Frame", "LatestSlot", "RingBuffer",
-           "Fb2kSource", "LoopbackSource", "MicSource", "PipeWireSource",
+           "AlsaTapSource", "Fb2kSource", "LoopbackSource", "MicSource", "PipeWireSource",
            "ToneSource", "SOURCE_PLATFORMS", "current_platform", "is_available",
            "available_sources"]
 
@@ -33,6 +33,7 @@ SOURCE_PLATFORMS: dict[str, str] = {
     "fb2k": "windows",       # foobar via WebSocket: foobar2000 es de Windows
     "mic": "windows",        # entrada WASAPI via pyaudiowpatch
     "pipewire": "linux",     # monitor PipeWire/Pulse: captura la salida del sistema
+    "alsatap": "linux",      # tap ALSA: MPV de Feishin directo al DAC (hw:), ver docs/feishin-tap
     "tone": "generic",       # tono sintetico: solo numpy
 }
 
@@ -72,6 +73,9 @@ def __getattr__(name):
     if name == "MicSource":
         from .windows.mic import MicSource
         return MicSource
+    if name == "AlsaTapSource":
+        from .linux.alsa_tap import AlsaTapSource
+        return AlsaTapSource
     if name == "PipeWireSource":
         from .linux.pipewire import PipeWireSource
         return PipeWireSource

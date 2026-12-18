@@ -10,7 +10,9 @@ Teclas:
                     Solo se ofrecen las fuentes compatibles con tu SO: loopback,
                     fb2k y mic son de Windows, asi que en Linux esas teclas quedan
                     inertes. En Linux la tecla 1 es 'pipewire' (captura la salida
-                    del sistema, el equivalente de loopback), y queda tone en la 4.
+                    del sistema, el equivalente de loopback), la 2 es 'alsatap'
+                    (Feishin/MPV directo al DAC por hw:, ver docs/feishin-tap) y
+                    queda tone en la 4.
                     fb2k (tecla 2) es ademas de nicho y esta oculta por defecto:
                     habilitala en el panel (TAB) o con --enable-fb2k
     Q / A       attack  -/+
@@ -802,9 +804,11 @@ def main() -> None:
     # su toggle (ver mas abajo). loopback y pipewire comparten la tecla 1 -- son la
     # "captura de la salida del sistema" de cada SO y nunca coexisten (una es de
     # Windows, la otra de Linux), asi que is_available deja solo la que aplica.
+    # Igual fb2k (Windows) y alsatap (Linux) comparten la 2: las dos reciben el
+    # audio directo del reproductor en vez de capturar la salida del sistema.
     SOURCE_KEYS = [(pygame.K_1, "1", "loopback"), (pygame.K_1, "1", "pipewire"),
-                   (pygame.K_2, "2", "fb2k"), (pygame.K_3, "3", "mic"),
-                   (pygame.K_4, "4", "tone")]
+                   (pygame.K_2, "2", "fb2k"), (pygame.K_2, "2", "alsatap"),
+                   (pygame.K_3, "3", "mic"), (pygame.K_4, "4", "tone")]
     keymap = {key: name for key, _, name in SOURCE_KEYS if is_available(name)}
     running = True
     elapsed = 0.0
@@ -1179,7 +1183,7 @@ def main() -> None:
         if view.show_keybinds:
             # Teclas de fuente en el hint: solo las mapeadas en este SO (keymap) y,
             # de esas, fb2k solo si esta habilitada (su tecla queda inerte si no).
-            # En Windows con fb2k: 1/2/3/4; sin ella: 1/3/4. En Linux: 1/4.
+            # En Windows con fb2k: 1/2/3/4; sin ella: 1/3/4. En Linux: 1/2/4.
             # Se compara la FUENTE mapeada, no solo la tecla: loopback y pipewire
             # comparten la 1 y si no saldria dos veces ("1/1/4").
             src_keys = "/".join(lbl for key, lbl, name in SOURCE_KEYS
