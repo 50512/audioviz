@@ -35,6 +35,7 @@ import glob
 import io
 import math
 import os
+import sys
 
 import numpy as np
 import pygame
@@ -117,25 +118,62 @@ VINYL_SHEEN = (46, 50, 66)   # brillo aditivo que hace visible el giro
 VINYL_SPIN_DPS = 45.0        # grados por segundo mientras hay reproduccion
 
 
+# Pantalla completa via SDL (fullscreen de escritorio) en vez de ventana
+# borderless del tamano del monitor. En Windows el borderless funciona bien; en
+# X11/Wayland el WM no lo trata como fullscreen y lo recorta al area de trabajo.
+NATIVE_FULLSCREEN = not sys.platform.startswith("win")
+
 _sdl_cache: object | None = None
 
 
 def _sdl_lib():
-    """La SDL2.dll que trae pygame, cargada por ctypes y cacheada (None si no se
-    puede). La usamos para funciones que pygame no expone: origen de cada monitor,
-    alto del marco de la ventana y posicion global del cursor. El sentinel False
-    evita reintentar una carga que ya fallo."""
+    """La libreria SDL2 que trae pygame (SDL2.dll / libSDL2-2*.so), cargada por
+    ctypes y cacheada (None si no se puede). La usamos para funciones que pygame
+    no expone: origen de cada monitor, alto del marco de la ventana y posicion
+    global del cursor. El sentinel False evita reintentar una carga que ya
+    fallo."""
     global _sdl_cache
     if _sdl_cache is None:
         try:
-            dll = os.path.join(os.path.dirname(pygame.__file__), "SDL2.dll")
-            if not os.path.exists(dll):
-                cands = glob.glob(os.path.join(os.path.dirname(pygame.__file__), "SDL2*.dll"))
-                dll = cands[0] if cands else None
-            _sdl_cache = ctypes.CDLL(dll) if dll else False
+            path = _find_sdl_path()
+            _sdl_cache = ctypes.CDLL(path) if path else False
         except Exception:
             _sdl_cache = False
     return _sdl_cache or None
+
+
+def _find_sdl_path() -> str | None:
+    """Ruta de la libreria SDL2 que usa pygame. En Windows es SDL2.dll junto al
+    paquete; en Linux/macOS los wheels la traen en pygame_ce.libs/ (o
+    pygame.libs/, .dylibs/) con un sufijo de hash. Si no aparece ahi, buscamos la
+    que ya esta cargada en el proceso (/proc/self/maps): es la misma instancia
+    que usa pygame, asi que las ventanas y monitores que ve son los mismos."""
+    base = os.path.dirname(pygame.__file__)
+    if sys.platform.startswith("win"):
+        dll = os.path.join(base, "SDL2.dll")
+        if os.path.exists(dll):
+            return dll
+        cands = glob.glob(os.path.join(base, "SDL2*.dll"))
+        return cands[0] if cands else None
+    patterns = [os.path.join(base, "..", d, n)
+                for d in ("pygame_ce.libs", "pygame.libs", ".dylibs")
+                for n in ("libSDL2-2*.so*", "libSDL2.so*", "libSDL2-2*.dylib", "libSDL2*.dylib")]
+    for pat in patterns:
+        cands = [c for c in glob.glob(pat) if "_image" not in c and "_mixer" not in c
+                 and "_ttf" not in c]
+        if cands:
+            return cands[0]
+    try:
+        with open("/proc/self/maps") as f:
+            for line in f:
+                path = line.rsplit(" ", 1)[-1].strip()
+                name = os.path.basename(path)
+                if name.startswith("libSDL2") and ".so" in name and not any(
+                        x in name for x in ("_image", "_mixer", "_ttf")):
+                    return path
+    except OSError:
+        pass
+    return None
 
 
 _display_bounds_cache: list[tuple[int, int, int, int]] | None = None
@@ -871,8 +909,22 @@ def main() -> None:
         # elegido, MOVIDA a su esquina real (origen via SDL_GetDisplayBounds).
         # Equivale al viejo set_mode(NOFRAME) sin recrear la ventana ni el
         # Renderer (y sin perder sus texturas). Devuelve el indice aplicado.
+        #
+        # Fuera de Windows eso no alcanza: el WM (KWin, Mutter...) trata a una
+        # ventana borderless comun como ventana normal y la recorta al area de
+        # trabajo (queda el hueco del panel/taskbar). Ahi pedimos fullscreen de
+        # escritorio real (_NET_WM_STATE_FULLSCREEN / xdg fullscreen, sin cambio
+        # de modo). SDL elige el monitor segun donde este la ventana, asi que
+        # primero la centramos en el monitor destino (saliendo antes de
+        # fullscreen si ya lo estaba, para poder moverla).
         idx = clamp_display(idx)
         x, y, w, h = display_bounds(idx)
+        if NATIVE_FULLSCREEN:
+            win.set_windowed()
+            ww, wh = win.size
+            win.position = (x + max(0, (w - ww) // 2), y + max(0, (h - wh) // 2))
+            win.set_fullscreen(desktop=True)
+            return idx
         win.resizable = False
         win.borderless = True
         win.size = (w, h)
@@ -883,6 +935,8 @@ def main() -> None:
         # Vuelve a ventana con bordes y redimensionable, con el tamano previo y
         # centrada en el monitor donde estaba la pantalla completa (si no, queda
         # en la esquina con la barra de titulo fuera de la pantalla).
+        if NATIVE_FULLSCREEN:
+            win.set_windowed()
         win.borderless = False
         win.resizable = True
         win.size = windowed_size
